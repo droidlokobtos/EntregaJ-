@@ -1,0 +1,937 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/session user profile with non-PII routing and consent metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["MASTER", "DONO", "GERENTE", "ATENDENTE", "COZINHA", "ENTREGADOR", "CLIENTE"] },
+        "activeStoreId": { "type": "string", "maxLength": 128 },
+        "lgpdConsentAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII document for a user (phone, email, cpf, LGPD).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "cpf": { "type": "string", "maxLength": 14 },
+        "lgpdAccepted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lgpdAccepted", "updatedAt"]
+    },
+    "CustomerAddress": {
+      "title": "CustomerAddress",
+      "description": "Saved customer delivery address with CEP, coordinates, and reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "cep": { "type": "string", "minLength": 8, "maxLength": 10 },
+        "street": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "number": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "complement": { "type": "string", "maxLength": 80 },
+        "neighborhood": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "reference": { "type": "string", "maxLength": 140 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "label", "cep", "street", "number", "neighborhood", "city", "state", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Index mapping a user to stores they own or work at.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storeSlug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "role": { "type": "string", "enum": ["DONO", "GERENTE", "ATENDENTE", "COZINHA"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "storeName", "storeSlug", "role", "active", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Multi-tenant merchant store configuration, delivery rules, WhatsApp template, theme, and operational metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "pending", "suspended", "blocked"] },
+        "isOpen": { "type": "boolean" },
+        "subscriptionStatus": { "type": "string", "enum": ["active", "trial", "grace_period", "blocked", "exempt"] },
+        "subscription": { "type": "object" },
+        "commissionRate": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whatsapp": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "whatsappMessageTemplate": { "type": "string", "maxLength": 2000 },
+        "dispatchMode": { "type": "string", "enum": ["auto", "manual"] },
+        "dispatchTriggerStatus": { "type": "string", "enum": ["confirmed", "ready"] },
+        "courierMode": { "type": "string", "enum": ["own_only", "platform_only", "both_own_first"] },
+        "offerTimeoutSeconds": { "type": "number" },
+        "maxDispatchLoops": { "type": "number" },
+        "requireCourierAccept": { "type": "boolean" },
+        "deliveryConfirmMode": { "type": "string", "enum": ["code", "photo", "none"] },
+        "courierPayoutMode": { "type": "string", "enum": ["fixed", "per_km", "tiers"] },
+        "courierFixedFee": { "type": "number" },
+        "courierBaseFee": { "type": "number" },
+        "courierPerKmFee": { "type": "number" },
+        "courierPayoutTiers": { "type": "array" },
+        "courierWhatsappTemplate": { "type": "string", "maxLength": 2000 },
+        "autoOpenCourierWhatsapp": { "type": "boolean" },
+        "deliveryFeeBase": { "type": "number" },
+        "minOrderValue": { "type": "number" },
+        "estimatedTimeMin": { "type": "number" },
+        "estimatedTimeMax": { "type": "number" },
+        "allowScheduledOrders": { "type": "boolean" },
+        "nextOrderNumber": { "type": "number" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "deliveryConfig": { "type": "object" },
+        "kitchenConfig": { "type": "object" },
+        "theme": { "type": "object" },
+        "operatingHours": { "type": "object" },
+        "whatsappStatusTemplates": { "type": "object" },
+        "scheduledWakeMinutes": { "type": "number" },
+        "autoPrintOnAccept": { "type": "boolean" },
+        "customAlertSoundUrl": { "type": "string", "maxLength": 700000 },
+        "allowCustomerCancel": { "type": "boolean" },
+        "serviceFeeCents": { "type": "number" },
+        "orderFixedFeeCents": { "type": "number" },
+        "rainModeActive": { "type": "boolean" },
+        "courierRainBonusCents": { "type": "number" },
+        "courierPeakBonusCents": { "type": "number" },
+        "peakHoursStart": { "type": "string", "maxLength": 10 },
+        "peakHoursEnd": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "category", "status", "isOpen", "ownerId", "whatsapp", "dispatchMode", "createdAt", "updatedAt"]
+    },
+    "StoreSlug": {
+      "title": "StoreSlug",
+      "description": "O(1) slug-to-storeId lookup document enforcing unique store slugs.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "storeId", "ownerId", "createdAt"]
+    },
+    "StoreStaff": {
+      "title": "StoreStaff",
+      "description": "Store employee RBAC record with explicit granular permission checkboxes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["DONO", "GERENTE", "ATENDENTE", "COZINHA"] },
+        "permissions": { "type": "object" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "storeId", "name", "phone", "role", "permissions", "active", "createdAt", "updatedAt"]
+    },
+    "Courier": {
+      "title": "Courier",
+      "description": "Delivery courier profile, FIFO online queue timestamp, heartbeat, and live dispatch status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "vehicleType": { "type": "string", "enum": ["moto", "bicicleta", "carro"] },
+        "vehiclePlate": { "type": "string", "maxLength": 12 },
+        "photoUrl": { "type": "string", "maxLength": 150000 },
+        "affiliationType": { "type": "string", "enum": ["platform", "store"] },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["OFFLINE", "ONLINE_LIVRE", "OFERTA_PENDENTE", "EM_ENTREGA"] },
+        "onlineSince": { "type": "number" },
+        "queueSince": { "type": "number" },
+        "lastHeartbeatAt": { "type": "number" },
+        "currentOrderId": { "type": "string", "maxLength": 128 },
+        "currentOfferId": { "type": "string", "maxLength": 128 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "lastGpsAt": { "type": "number" },
+        "approved": { "type": "boolean" },
+        "registrationStatus": { "type": "string", "enum": ["PENDENTE", "APROVADO", "REPROVADO", "BLOQUEADO"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "completedDeliveries": { "type": "number" },
+        "totalRefusals": { "type": "number" },
+        "totalExpirations": { "type": "number" },
+        "lgpdAcceptedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "phone", "vehicleType", "affiliationType", "status", "approved", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Store menu category with ordering and optional schedule window.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "schedule": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Store menu product with base/promo price, prep time, stock, variations, and option groups.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "price": { "type": "number" },
+        "promoPrice": { "type": "number" },
+        "prepTimeMinutes": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 150000 },
+        "available": { "type": "boolean" },
+        "stockEnabled": { "type": "boolean" },
+        "stockCount": { "type": "number" },
+        "variations": { "type": "array" },
+        "addonGroups": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "categoryId", "name", "price", "available", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order belonging to a single store with status timeline, payment, delivery, KDS tracking, and courier assignment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storeSlug": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "storeWhatsapp": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["RECEBIDO", "CONFIRMADO", "EM_PREPARO", "PRONTO", "SAIU_PARA_ENTREGA", "ENTREGUE", "RETIRADO", "CANCELADO"] },
+        "statusHistory": { "type": "array" },
+        "items": { "type": "array" },
+        "deliveryType": { "type": "string", "enum": ["delivery", "pickup"] },
+        "scheduledFor": { "type": "string", "maxLength": 60 },
+        "estimatedMinutes": { "type": "number" },
+        "estimatedReadyAt": { "type": "number" },
+        "cancelReason": { "type": "string", "maxLength": 300 },
+        "kdsItemDone": { "type": "object" },
+        "source": { "type": "string", "enum": ["web", "manual"] },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["PIX_MANUAL", "DINHEIRO", "CARTAO_NA_ENTREGA"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "aguardando_comprovante", "pago", "nao_pago", "estornado"] },
+        "pixExpiresAt": { "type": "number" },
+        "pixProofNotifiedAt": { "type": "number" },
+        "pixKitchenReleased": { "type": "boolean" },
+        "paymentConfirmedByUid": { "type": "string", "maxLength": 128 },
+        "paymentConfirmedByName": { "type": "string", "maxLength": 100 },
+        "paymentConfirmedAt": { "type": "number" },
+        "paymentConfirmationNote": { "type": "string", "maxLength": 200 },
+        "paymentReconciled": { "type": "boolean" },
+        "paymentReconciledAt": { "type": "number" },
+        "paymentReconciledByUid": { "type": "string", "maxLength": 128 },
+        "changeFor": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "idempotencyKey": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "courierId": { "type": "string", "maxLength": 128 },
+        "courierName": { "type": "string", "maxLength": 100 },
+        "courierPhone": { "type": "string", "maxLength": 24 },
+        "courierVehicle": { "type": "string", "maxLength": 30 },
+        "courierPlate": { "type": "string", "maxLength": 12 },
+        "courierPhotoUrl": { "type": "string", "maxLength": 150000 },
+        "courierLat": { "type": "number" },
+        "courierLng": { "type": "number" },
+        "courierLocationUpdatedAt": { "type": "number" },
+        "courierPayout": { "type": "number" },
+        "courierPayoutStatus": { "type": "string", "enum": ["pending", "paid"] },
+        "dispatchStatus": { "type": "string", "enum": ["AGUARDANDO", "BUSCANDO", "OFERTA_ENVIADA", "ATRIBUIDO", "SEM_ENTREGADOR", "MANUAL"] },
+        "deliveryStage": { "type": "string", "enum": ["A_CAMINHO_LOJA", "CHEGUEI_LOJA", "COLETEI", "A_CAMINHO_CLIENTE", "CHEGUEI_CLIENTE", "ENTREGUE"] },
+        "currentOfferId": { "type": "string", "maxLength": 128 },
+        "triedCourierIds": { "type": "array" },
+        "dispatchRound": { "type": "number" },
+        "confirmationCode": { "type": "string", "maxLength": 6 },
+        "proofPhotoUrl": { "type": "string", "maxLength": 150000 },
+        "courierIncident": { "type": "object" },
+        "courierOfflineAlert": { "type": "boolean" },
+        "deliverySummary": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "financialSnapshot": { "type": "object" },
+        "refunds": { "type": "array" },
+        "cashCollectedReconciled": { "type": "boolean" },
+        "courierPayoutBatchId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderNumber", "storeId", "storeName", "storeSlug", "storeWhatsapp", "customerId", "customerDisplayName", "status", "statusHistory", "items", "deliveryType", "subtotal", "deliveryFee", "discount", "total", "paymentMethod", "paymentStatus", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "OrderPrivateCustomer": {
+      "title": "OrderPrivateCustomer",
+      "description": "Protected customer PII attached to an order (phone, full street address, reference, coordinates).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "address": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "storeId", "customerId", "customerName", "customerPhone", "createdAt"]
+    },
+    "OrderIdempotency": {
+      "title": "OrderIdempotency",
+      "description": "Deduplication record ensuring a checkout attempt creates at most one order.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "orderId", "customerId", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetCollection": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetCollection", "targetId", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pending staff invitation by verified email or phone linked to a store and RBAC permission set.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storeSlug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["DONO", "GERENTE", "ATENDENTE", "COZINHA"] },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "storeName", "storeSlug", "name", "phone", "role", "permissions", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CourierPrivateInfo": {
+      "title": "CourierPrivateInfo",
+      "description": "Isolated courier sensitive data (Pix key, ID document, LGPD consent).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pixKey": { "type": "string", "maxLength": 160 },
+        "documentNumber": { "type": "string", "maxLength": 40 },
+        "lgpdAccepted": { "type": "boolean" },
+        "lgpdAcceptedAt": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lgpdAccepted", "updatedAt"]
+    },
+    "CourierQueueEntry": {
+      "title": "CourierQueueEntry",
+      "description": "Non-PII FIFO queue index entry for courier rank and dispatch ordering.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "affiliationType": { "type": "string", "enum": ["platform", "store"] },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "registrationStatus": { "type": "string", "enum": ["PENDENTE", "APROVADO", "REPROVADO", "BLOQUEADO"] },
+        "status": { "type": "string", "enum": ["OFFLINE", "ONLINE_LIVRE", "OFERTA_PENDENTE", "EM_ENTREGA"] },
+        "queueSince": { "type": "number" },
+        "lastHeartbeatAt": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "affiliationType", "registrationStatus", "status", "queueSince", "lastHeartbeatAt", "updatedAt"]
+    },
+    "DispatchOffer": {
+      "title": "DispatchOffer",
+      "description": "Single-courier time-bounded dispatch offer without customer street address PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storeNeighborhood": { "type": "string", "maxLength": 100 },
+        "courierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "affiliationMode": { "type": "string", "enum": ["store", "platform"] },
+        "status": { "type": "string", "enum": ["PENDENTE", "ACEITA", "RECUSADA", "EXPIRADA", "CANCELADA"] },
+        "round": { "type": "number" },
+        "payoutAmount": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "deliveryNeighborhood": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "paymentMethod": { "type": "string", "enum": ["PIX_MANUAL", "DINHEIRO", "CARTAO_NA_ENTREGA"] },
+        "amountToCollect": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "respondedAt": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "orderNumber", "storeId", "storeName", "courierId", "courierName", "affiliationMode", "status", "round", "payoutAmount", "deliveryNeighborhood", "paymentMethod", "amountToCollect", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "DispatchLog": {
+      "title": "DispatchLog",
+      "description": "Immutable operational dispatch audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courierId": { "type": "string", "maxLength": 128 },
+        "courierName": { "type": "string", "maxLength": 100 },
+        "offerId": { "type": "string", "maxLength": 128 },
+        "event": { "type": "string", "enum": ["DISPATCH_STARTED", "OFFER_SENT", "OFFER_ACCEPTED", "OFFER_REFUSED", "OFFER_EXPIRED", "MANUAL_ASSIGN", "MANUAL_REASSIGN", "NO_COURIER_FOUND", "COURIER_OFFLINE_DURING_DELIVERY", "INCIDENT_REPORTED", "DELIVERY_STAGE", "ORDER_WAITING_QUEUE"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "orderNumber", "storeId", "event", "createdAt"]
+    },
+    "CourierRating": {
+      "title": "CourierRating",
+      "description": "Customer 1-5 star rating of courier after delivery completion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stars": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "storeId", "courierId", "customerId", "stars", "createdAt"]
+    },
+    "PlatformDispatchConfig": {
+      "title": "PlatformDispatchConfig",
+      "description": "Global platform dispatch governance controlled by Master.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "keepQueueOnRefusal": { "type": "boolean" },
+        "defaultOfferTimeoutSeconds": { "type": "number" },
+        "maxDispatchLoops": { "type": "number" },
+        "heartbeatTimeoutSeconds": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "keepQueueOnRefusal", "defaultOfferTimeoutSeconds", "maxDispatchLoops", "heartbeatTimeoutSeconds", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Store or platform discount coupon with integer-cent caps, eligibility rules, and funding split.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["store", "platform"] },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["percent", "fixed", "free_shipping", "shipping_discount"] },
+        "usedCount": { "type": "number" },
+        "funding": { "type": "string", "enum": ["store", "platform", "split"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "scope", "storeId", "code", "title", "type", "usedCount", "funding", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AutoPromotion": {
+      "title": "AutoPromotion",
+      "description": "Automatic store promotion (day/time, min cart, BOGO, free shipping, first order).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["day_time_percent", "min_cart_percent", "bogo", "free_shipping_over", "first_order_percent"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "title", "type", "active", "createdAt", "updatedAt"]
+    },
+    "CouponUsageRecord": {
+      "title": "CouponUsageRecord",
+      "description": "Immutable/restorable record of coupon usage per order and customer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "couponId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "discountCents": { "type": "number" },
+        "status": { "type": "string", "enum": ["applied", "restored"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "couponId", "storeId", "code", "orderId", "customerId", "discountCents", "status", "createdAt", "updatedAt"]
+    },
+    "CouponRateLimit": {
+      "title": "CouponRateLimit",
+      "description": "Anti-abuse throttling state for invalid coupon attempts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "attempts": { "type": "number" },
+        "blockedUntil": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "attempts", "blockedUntil", "updatedAt"]
+    },
+    "FinancialEntry": {
+      "title": "FinancialEntry",
+      "description": "Store ledger entry (receivable/payable) stored strictly in integer cents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["receivable", "payable"] },
+        "source": { "type": "string", "enum": ["order_online", "order_cod", "manual", "refund", "courier_payout", "commission"] },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "amountCents": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pending", "reconcile", "paid", "cancelled"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "type", "source", "categoryId", "categoryName", "description", "amountCents", "dueDate", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ExpenseCategory": {
+      "title": "ExpenseCategory",
+      "description": "Customizable store financial entry category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["receivable", "payable"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "type", "active", "createdAt", "updatedAt"]
+    },
+    "CashRegisterSession": {
+      "title": "CashRegisterSession",
+      "description": "Cash register shift with opening balance, sangria/suprimento movements, and blind/counted closing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "openedAt": { "type": "number" },
+        "openingBalanceCents": { "type": "number" },
+        "movements": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "operatorUid", "operatorName", "status", "openedAt", "openingBalanceCents", "movements", "createdAt", "updatedAt"]
+    },
+    "CashRegisterLock": {
+      "title": "CashRegisterLock",
+      "description": "Uniqueness lock guaranteeing max 1 open cash register per operator per store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "operatorUid", "sessionId", "createdAt"]
+    },
+    "CourierPayoutBatch": {
+      "title": "CourierPayoutBatch",
+      "description": "Settled courier payout batch including cash-collected debt reconciliation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courierId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "orderIds": { "type": "array" },
+        "grossPayoutCents": { "type": "number" },
+        "cashCollectedOffsetCents": { "type": "number" },
+        "netPaidCents": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paidAt": { "type": "number" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "courierId", "courierName", "orderIds", "grossPayoutCents", "cashCollectedOffsetCents", "netPaidCents", "paymentMethod", "paidAt", "actorUid", "actorName", "createdAt"]
+    },
+    "CommissionClosing": {
+      "title": "CommissionClosing",
+      "description": "Monthly/periodic platform commission closing and settlement record per store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "grossGmvCents": { "type": "number" },
+        "commissionCents": { "type": "number" },
+        "platformSubsidyCents": { "type": "number" },
+        "netDueCents": { "type": "number" },
+        "orderCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "paid"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "storeName", "periodKey", "grossGmvCents", "commissionCents", "platformSubsidyCents", "netDueCents", "orderCount", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PlatformInvoice": {
+      "title": "PlatformInvoice",
+      "description": "Manual Pix flat monthly subscription invoice issued to a store (zero per-order commission).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "amountCents": { "type": "number" },
+        "monthlyFeeCents": { "type": "number" },
+        "commissionCents": { "type": "number" },
+        "fixedFeesCents": { "type": "number" },
+        "platformSubsidyCents": { "type": "number" },
+        "totalDueCents": { "type": "number" },
+        "orderCount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "dueAt": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberta", "paga", "vencida", "isenta"] },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "exemptReason": { "type": "string", "maxLength": 240 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "storeName", "periodKey", "amountCents", "monthlyFeeCents", "commissionCents", "fixedFeesCents", "platformSubsidyCents", "totalDueCents", "orderCount", "dueDate", "dueAt", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Moderation, dispute, incident or store support ticket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["ocorrencia", "denuncia", "avaliacao_suspeita", "disputa", "suporte_loja"] },
+        "status": { "type": "string", "enum": ["aberto", "em_analise", "resolvido", "arquivado"] },
+        "priority": { "type": "string", "enum": ["baixa", "media", "alta"] },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "reporterRole": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "status", "priority", "reporterUid", "reporterName", "reporterRole", "title", "description", "createdAt", "updatedAt"]
+    },
+    "SupportAccessLog": {
+      "title": "SupportAccessLog",
+      "description": "Immutable record of Master support access into a store with explicit owner consent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "masterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "masterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 240 },
+        "consentGranted": { "type": "boolean" },
+        "startedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "masterUid", "masterName", "storeId", "storeName", "reason", "consentGranted", "startedAt", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Device Firebase Cloud Messaging push registration token owned by a user.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 20, "maxLength": 512 },
+        "scope": { "type": "string", "enum": ["cliente", "loja", "cozinha", "entregador", "master"] },
+        "platform": { "type": "string", "enum": ["web", "ios_pwa"] },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "scope", "platform", "active", "updatedAt"]
+    },
+    "NotificationPrefs": {
+      "title": "NotificationPrefs",
+      "description": "Per-user push and foreground sound notification preferences.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "soundInForeground": { "type": "boolean" },
+        "events": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "soundInForeground", "events", "updatedAt"]
+    },
+    "ClientError": {
+      "title": "ClientError",
+      "description": "Append-only runtime frontend error log captured by ErrorBoundary for Master monitoring.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": { "type": "string", "enum": ["react_boundary", "window_error", "unhandled_rejection", "action_error"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "stack": { "type": "string", "maxLength": 1200 },
+        "route": { "type": "string", "maxLength": 200 },
+        "context": { "type": "string", "maxLength": 240 },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "source", "message", "stack", "route", "context", "userAgent", "createdAt"]
+    },
+    "RateLimit": {
+      "title": "RateLimit",
+      "description": "Server-only Cloud Functions rate limiting bucket.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "number" },
+        "windowStart": { "type": "number" }
+      },
+      "required": ["count", "windowStart"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII user profile and active store selection."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated user PII (email, phone, cpf, LGPD consent)."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/CustomerAddress" },
+      "description": "Saved customer delivery addresses isolated per user."
+    },
+    "/users/{userId}/memberships/{storeId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Stores associated with a user for fast multi-tenant workspace switching."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmToken" },
+      "description": "Per-device FCM push tokens isolated to owner and Master."
+    },
+    "/users/{userId}/notificationPrefs/{prefId}": {
+      "schema": { "$ref": "#/entities/NotificationPrefs" },
+      "description": "Per-user push and sound toggles isolated to owner and Master."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Tenant establishment configuration, delivery rules, theme, and operational parameters."
+    },
+    "/storeSlugs/{slug}": {
+      "schema": { "$ref": "#/entities/StoreSlug" },
+      "description": "Unique slug-to-storeId lookup mapping for /r/:slug public routes."
+    },
+    "/stores/{storeId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StoreStaff" },
+      "description": "Store employee RBAC profile and granular permission flags."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Pending RBAC invitations claimable by verified email or phone."
+    },
+    "/stores/{storeId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Menu categories isolated per store."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Menu products isolated per store."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Store and platform coupons with eligibility conditions and funding split."
+    },
+    "/promotions/{promoId}": {
+      "schema": { "$ref": "#/entities/AutoPromotion" },
+      "description": "Automatic store promotions without coupon code."
+    },
+    "/couponUsages/{usageId}": {
+      "schema": { "$ref": "#/entities/CouponUsageRecord" },
+      "description": "Per-order coupon redemption and cancellation-restore log."
+    },
+    "/couponRateLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/CouponRateLimit" },
+      "description": "Rate-limit state for invalid coupon attempts."
+    },
+    "/financialEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntry" },
+      "description": "Store accounts payable, accounts receivable, and reconciled inflows."
+    },
+    "/expenseCategories/{catId}": {
+      "schema": { "$ref": "#/entities/ExpenseCategory" },
+      "description": "Store-customizable financial ledger categories."
+    },
+    "/cashRegisters/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashRegisterSession" },
+      "description": "Cash register shift sessions with sangria/suprimento and reconciliation."
+    },
+    "/cashRegisterLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/CashRegisterLock" },
+      "description": "Enforces at most 1 open cash register per operator per store."
+    },
+    "/courierPayoutBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/CourierPayoutBatch" },
+      "description": "Courier settlement batches and cash-collected debt reconciliation."
+    },
+    "/commissionClosings/{closingId}": {
+      "schema": { "$ref": "#/entities/CommissionClosing" },
+      "description": "Legacy compatibility commission closing statements (always 0 commission under flat monthly subscription)."
+    },
+    "/couriers/{courierId}": {
+      "schema": { "$ref": "#/entities/Courier" },
+      "description": "Delivery couriers with FIFO online queue state and optional store affiliation."
+    },
+    "/couriers/{courierId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/CourierPrivateInfo" },
+      "description": "Isolated courier Pix key, ID document, and LGPD consent."
+    },
+    "/courierQueue/{courierId}": {
+      "schema": { "$ref": "#/entities/CourierQueueEntry" },
+      "description": "Non-PII FIFO queue ranking document."
+    },
+    "/dispatchOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/DispatchOffer" },
+      "description": "Time-bounded delivery offers sent to couriers."
+    },
+    "/dispatchLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DispatchLog" },
+      "description": "Immutable operational dispatch audit logs."
+    },
+    "/courierRatings/{orderId}": {
+      "schema": { "$ref": "#/entities/CourierRating" },
+      "description": "Customer 1-5 star ratings for completed deliveries."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformDispatchConfig" },
+      "description": "Global platform dispatch configuration."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders linked by storeId, customerId, and courierId."
+    },
+    "/orders/{orderId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/OrderPrivateCustomer" },
+      "description": "Protected customer phone and full delivery address for an order."
+    },
+    "/orderIdempotency/{key}": {
+      "schema": { "$ref": "#/entities/OrderIdempotency" },
+      "description": "Checkout idempotency deduplication key."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational, financial, and RBAC audit logs."
+    },
+    "/platformInvoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/PlatformInvoice" },
+      "description": "Manual Pix flat monthly subscription invoices issued automatically or by Master."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support, moderation, dispute and incident tickets."
+    },
+    "/supportAccessLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SupportAccessLog" },
+      "description": "Immutable log of consented Master support accesses."
+    },
+    "/clientErrors/{errorId}": {
+      "schema": { "$ref": "#/entities/ClientError" },
+      "description": "Append-only runtime frontend errors visible exclusively to Master."
+    },
+    "/rateLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/RateLimit" },
+      "description": "Server-only Cloud Functions rate limit counters (client read/write denied)."
+    }
+  }
+}

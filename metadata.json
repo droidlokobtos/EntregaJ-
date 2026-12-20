@@ -1,0 +1,6 @@
+{
+  "name": "EntregaJá",
+  "description": "Plataforma multi-estabelecimento de delivery com link próprio por loja, painel de gestão, KDS de cozinha, entregadores e painel master.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

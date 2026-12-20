@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isValidImageType() {
+      return request.resource != null &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('^image/(jpeg|jpg|png|webp)$');
+    }
+
+    function isUnderSizeMb(mb) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= mb * 1024 * 1024;
+    }
+
+    function isValidPathSegment(seg) {
+      return seg is string && seg.size() >= 1 && seg.size() <= 160 && !seg.matches('.*\\.\\..*');
+    }
+
+    function isMaster() {
+      return isSignedIn() && (
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) ||
+        firestore.exists(/databases/ai-studio-ee47bbb6-b166-40bb-a98e-c78d983ceb2e/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function canManageStoreMedia(storeId) {
+      return isSignedIn() && (
+        isMaster() ||
+        firestore.get(/databases/ai-studio-ee47bbb6-b166-40bb-a98e-c78d983ceb2e/documents/stores/$(storeId)).data.ownerId == request.auth.uid ||
+        (
+          firestore.exists(/databases/ai-studio-ee47bbb6-b166-40bb-a98e-c78d983ceb2e/documents/stores/$(storeId)/staff/$(request.auth.uid)) &&
+          firestore.get(/databases/ai-studio-ee47bbb6-b166-40bb-a98e-c78d983ceb2e/documents/stores/$(storeId)/staff/$(request.auth.uid)).data.active == true
+        )
+      );
+    }
+
+    // Store product photos (public read, max 2 MB, image/jpeg|png|webp)
+    match /stores/{storeId}/products/{fileName} {
+      allow read: if isValidPathSegment(storeId) && isValidPathSegment(fileName);
+      allow write: if isValidPathSegment(storeId) &&
+        isValidPathSegment(fileName) &&
+        canManageStoreMedia(storeId) &&
+        isValidImageType() &&
+        isUnderSizeMb(2);
+      allow delete: if isValidPathSegment(storeId) &&
+        isValidPathSegment(fileName) &&
+        canManageStoreMedia(storeId);
+    }
+
+    // Store theme assets: logo & banner (public read, max 5 MB, image/jpeg|png|webp)
+    match /stores/{storeId}/theme/{fileName} {
+      allow read: if isValidPathSegment(storeId) && isValidPathSegment(fileName);
+      allow write: if isValidPathSegment(storeId) &&
+        isValidPathSegment(fileName) &&
+        canManageStoreMedia(storeId) &&
+        isValidImageType() &&
+        isUnderSizeMb(5);
+      allow delete: if isValidPathSegment(storeId) &&
+        isValidPathSegment(fileName) &&
+        canManageStoreMedia(storeId);
+    }
+
+    // Courier avatar photos (public read, max 2 MB, owner-only write)
+    match /couriers/{uid}/avatar/{fileName} {
+      allow read: if isValidPathSegment(uid) && isValidPathSegment(fileName);
+      allow write: if isSignedIn() &&
+        (request.auth.uid == uid || isMaster()) &&
+        isValidPathSegment(fileName) &&
+        isValidImageType() &&
+        isUnderSizeMb(2);
+      allow delete: if isSignedIn() && (request.auth.uid == uid || isMaster());
+    }
+
+    // Courier delivery proof photos (authenticated read only, max 2 MB, owner-only write)
+    match /couriers/{uid}/proof/{fileName} {
+      allow read: if isSignedIn() && isValidPathSegment(uid) && isValidPathSegment(fileName);
+      allow write: if isSignedIn() &&
+        (request.auth.uid == uid || isMaster()) &&
+        isValidPathSegment(fileName) &&
+        isValidImageType() &&
+        isUnderSizeMb(2);
+      allow delete: if isSignedIn() && (request.auth.uid == uid || isMaster());
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Allow: /r/
+Allow: /privacidade
+Allow: /ajuda
+Disallow: /painel
+Disallow: /cozinha
+Disallow: /entregador
+Disallow: /master
+Disallow: /checkout
+Disallow: /pedido/
+
+Sitemap: /sitemap.xml
