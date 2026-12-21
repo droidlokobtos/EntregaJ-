@@ -69,21 +69,21 @@ export default defineConfig(() => {
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
-              name: 'Painel da Loja e Cozinha',
-              short_name: 'Painel',
-              url: '/painel',
-              icons: [{ src: '/icon-painel-192.png', sizes: '192x192', type: 'image/png' }],
-            },
-            {
-              name: 'Portal do Entregador',
-              short_name: 'Entregador',
-              url: '/entregador',
-              icons: [{ src: '/icon-entregador-192.png', sizes: '192x192', type: 'image/png' }],
+              name: 'Meus cupons',
+              short_name: 'Cupons',
+              url: '/carteira',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/restricted-*.js',
+            '**/restricted-*.css',
+            '**/manifest-painel.webmanifest',
+            '**/manifest-entregador.webmanifest',
+          ],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /\/offline\.html$/],
           runtimeCaching: [
@@ -163,6 +163,27 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (
+              id.includes('/pages/MasterPanelPage') ||
+              id.includes('/components/master/')
+            ) {
+              return 'restricted-master';
+            }
+            if (
+              id.includes('/pages/StorePanelPage') ||
+              id.includes('/components/panel/')
+            ) {
+              return 'restricted-panel';
+            }
+            if (id.includes('/pages/KitchenPage')) {
+              return 'restricted-kitchen';
+            }
+            if (
+              id.includes('/pages/CourierPage') ||
+              id.includes('/components/courier/')
+            ) {
+              return 'restricted-courier';
+            }
             if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) {
               return 'vendor-react';
             }

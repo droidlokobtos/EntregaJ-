@@ -24,6 +24,11 @@ Execute este roteiro em **ambiente de staging/produção** usando pelo menos **2
 - [ ] Tentar aplicar cupom expirado, abaixo do pedido mínimo ou com limite esgotado → mensagem clara em PT-BR.
 - [ ] Loja `FECHADA` → cardápio continua visível, mas checkout bloqueia envio (ou oferece agendamento, se ativado).
 - [ ] Desligar internet no celular e tentar finalizar pedido → barra vermelha de modo offline + aviso claro (não falha em silêncio).
+- [ ] Selecionar cidade no topo da Home (ex.: São Paulo - SP) → marketplace, busca, categorias, banners e carteira exibem **somente** lojas daquela cidade; trocar para outra cidade atualiza imediatamente.
+- [ ] Selecionar cidade sem lojas ou ainda não liberada (ex.: Curitiba - PR) → tela amigável `"Ainda não chegamos em Curitiba - PR"` com troca de cidade e formulário de lista de espera (checkbox LGPD obrigatório).
+- [ ] Abrir link direto `/r/:slug` de uma loja de outra cidade → exibe aviso de fora da cidade/área de entrega oferecendo retirada ou troca de cidade; checkout bloqueia entrega para cidade não atendida.
+- [ ] Logado como **cliente puro**: zero links, botões ou menus para `/painel`, `/cozinha`, `/master`, `/entregador` ou abas de lojista em `/ajuda`; digitar essas URLs diretamente redireciona imediatamente para `/`.
+- [ ] Logado como **lojista/staff** no **Modo cliente**: nenhuma função administrativa aparece até alternar novamente para o modo de gestão.
 - [ ] Recarregar página no meio do carrinho → itens permanecem salvos no dispositivo.
 
 ---

@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import {
   ArrowLeft,
@@ -31,8 +32,11 @@ const AddressMapPicker = lazy(() =>
   import('../components/AddressMapPicker').then((m) => ({ default: m.AddressMapPicker }))
 );
 import { PixManualPaymentCard } from '../components/PixManualPaymentCard';
+import { TechnicalErrorDetails } from '../components/TechnicalErrorDetails';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
+import { useCity } from '../contexts/CityContext';
+import { doesStoreServeCity, findCityByNameAndState } from '../lib/cities';
 import {
   listAvailableActiveCoupons,
   validateCouponRealtime,
@@ -45,6 +49,12 @@ import {
 import { db } from '../lib/firebase';
 import { centsToReais, formatCentsBRL, reaisToCents } from '../lib/money';
 import { createOrder, CreateOrderResult, generateIdempotencyKey } from '../lib/orderService';
+import {
+  buildPermissionDiagnostic,
+  extractPermissionDiagnostic,
+  isPermissionDeniedError,
+  PermissionErrorDiagnostic,
+} from '../lib/permissionDiagnostics';
 import { isStorePixActive, PAYMENT_METHOD_LABELS } from '../lib/pixPaymentService';
 import { PricedLineItemInput } from '../lib/pricingEngine';
 import {
@@ -70,8 +80,11 @@ import {
 type CheckoutStep = 1 | 2 | 3 | 4;
 
 export function CheckoutPage() {
-  const { firebaseUser, profile, privateInfo, guestSession, loginAsGuest } = useAuth();
+  const { firebaseUser, profile, privateInfo, guestSession, loginAsGuest, effectiveRole, isMaster } =
+    useAuth();
   const { store: cartStore, items, subtotal, clearCart } = useCart();
+  const { selectedCity } = useCity();
+  const isPermanentAccount = Boolean(firebaseUser && !firebaseUser.isAnonymous);
 
   const [liveStore, setLiveStore] = useState<Store | null>(null);
   const [loadingStore, setLoadingStore] = useState(true);
@@ -96,11 +109,12 @@ export function CheckoutPage() {
   const [number, setNumber] = useState('');
   const [complement, setComplement] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
-  const [city, setCity] = useState('São Paulo');
-  const [stateUf, setStateUf] = useState('SP');
+  const [city, setCity] = useState(selectedCity.city);
+  const [stateUf, setStateUf] = useState(selectedCity.state);
+  const [addressCityId, setAddressCityId] = useState<string>(selectedCity.cityId);
   const [reference, setReference] = useState('');
-  const [lat, setLat] = useState<number | undefined>(-23.561414);
-  const [lng, setLng] = useState<number | undefined>(-46.655881);
+  const [lat, setLat] = useState<number | undefined>(selectedCity.lat ?? -23.561414);
+  const [lng, setLng] = useState<number | undefined>(selectedCity.lng ?? -46.655881);
 
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledFor, setScheduledFor] = useState('');
@@ -121,6 +135,7 @@ export function CheckoutPage() {
   const [generalNotes, setGeneralNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [submitDiagnostic, setSubmitDiagnostic] = useState<PermissionErrorDiagnostic | null>(null);
   const [idempotencyKey] = useState(() => generateIdempotencyKey());
 
   // Confirmed order + WhatsApp screen
@@ -148,11 +163,45 @@ export function CheckoutPage() {
       setLoadingStore(true);
       try {
         const [snap, prodSnap, activeCoupons] = await Promise.all([
-          getDoc(doc(db, 'stores', cartStore.storeId)),
+          getDoc(doc(db, 'stores', cartStore.storeId)).catch((err) => {
+            if (import.meta.env.DEV) {
+              console.error('[CheckoutDebug][DENIED]', {
+                step: 'checkout_load_store',
+                operation: 'get',
+                path: `stores/${cartStore.storeId}`,
+                error: err,
+              });
+            }
+            throw err;
+          }),
           getDocs(
-            query(collection(db, 'stores', cartStore.storeId, 'products'), limit(120))
-          ).catch(() => null),
-          listAvailableActiveCoupons(cartStore.storeId).catch(() => []),
+            query(
+              collection(db, 'stores', cartStore.storeId, 'products'),
+              where('available', '==', true),
+              limit(120)
+            )
+          ).catch((err) => {
+            if (import.meta.env.DEV) {
+              console.error('[CheckoutDebug][DENIED]', {
+                step: 'checkout_load_products',
+                operation: 'list',
+                path: `stores/${cartStore.storeId}/products?available=true`,
+                error: err,
+              });
+            }
+            return null;
+          }),
+          listAvailableActiveCoupons(cartStore.storeId).catch((err) => {
+            if (import.meta.env.DEV) {
+              console.error('[CheckoutDebug][DENIED]', {
+                step: 'checkout_load_coupons',
+                operation: 'list',
+                path: `coupons?active=true`,
+                error: err,
+              });
+            }
+            return [];
+          }),
         ]);
         if (snap.exists() && active) {
           const s = snap.data() as Store;
@@ -166,6 +215,9 @@ export function CheckoutPage() {
           const openState = isStoreCurrentlyOpen(s);
           if (!openState.open && s.allowScheduledOrders) {
             setScheduleEnabled(true);
+          }
+          if (!doesStoreServeCity(s, selectedCity.cityId) && s.deliveryConfig?.pickupEnabled !== false) {
+            setDeliveryType('pickup');
           }
           if (typeof s.lat === 'number' && typeof s.lng === 'number') {
             setLat(s.lat);
@@ -183,12 +235,23 @@ export function CheckoutPage() {
         if (active) {
           setAvailableCoupons(activeCoupons);
         }
-        if (firebaseUser) {
-          const addrSnap = await getDocs(
-            query(collection(db, 'users', firebaseUser.uid, 'addresses'), limit(10))
-          );
-          if (active) {
-            setSavedAddresses(addrSnap.docs.map((d) => d.data() as CustomerAddress));
+        if (isPermanentAccount && firebaseUser) {
+          try {
+            const addrSnap = await getDocs(
+              query(collection(db, 'users', firebaseUser.uid, 'addresses'), limit(10))
+            );
+            if (active) {
+              setSavedAddresses(addrSnap.docs.map((d) => d.data() as CustomerAddress));
+            }
+          } catch (err) {
+            if (import.meta.env.DEV) {
+              console.error('[CheckoutDebug][DENIED]', {
+                step: 'checkout_load_addresses',
+                operation: 'list',
+                path: `users/${firebaseUser.uid}/addresses`,
+                error: err,
+              });
+            }
           }
         }
       } finally {
@@ -199,7 +262,7 @@ export function CheckoutPage() {
     return () => {
       active = false;
     };
-  }, [cartStore?.storeId, firebaseUser]);
+  }, [cartStore?.storeId, firebaseUser, isPermanentAccount]);
 
   const scheduleSlots = useMemo(
     () => (liveStore ? getAvailableScheduleSlots(liveStore) : []),
@@ -212,8 +275,10 @@ export function CheckoutPage() {
     }
   }, [scheduleEnabled, scheduledFor, scheduleSlots]);
 
-  const addressSnapshot: OrderAddressSnapshot = useMemo(
-    () => ({
+  const addressSnapshot: OrderAddressSnapshot = useMemo(() => {
+    const resolvedCity = findCityByNameAndState(city, stateUf);
+    const effectiveCityId = resolvedCity?.cityId || addressCityId;
+    return {
       cep: formatCEP(cep),
       street: sanitizeText(street, 140),
       number: sanitizeText(number, 20),
@@ -221,12 +286,12 @@ export function CheckoutPage() {
       neighborhood: sanitizeText(neighborhood, 80),
       city: sanitizeText(city, 80),
       state: sanitizeText(stateUf, 4).toUpperCase() || 'SP',
+      ...(effectiveCityId ? { cityId: effectiveCityId } : {}),
       ...(reference.trim() ? { reference: sanitizeText(reference, 140) } : {}),
       ...(typeof lat === 'number' ? { lat } : {}),
       ...(typeof lng === 'number' ? { lng } : {}),
-    }),
-    [cep, street, number, complement, neighborhood, city, stateUf, reference, lat, lng]
-  );
+    };
+  }, [cep, street, number, complement, neighborhood, city, stateUf, addressCityId, reference, lat, lng]);
 
   const deliveryCalc = useMemo(() => {
     if (!liveStore) return { allowed: true, fee: 0 };
@@ -268,10 +333,7 @@ export function CheckoutPage() {
       return;
     }
     let active = true;
-    const guestCustomerId = guestSession?.phone
-      ? `guest_${guestSession.phone.replace(/\D/g, '')}`
-      : undefined;
-    const rateSubject = firebaseUser?.uid || guestCustomerId || 'anon';
+    const rateSubject = firebaseUser?.uid || 'anon';
     validateCouponRealtime({
       store: liveStore,
       code: appliedCouponCode,
@@ -279,7 +341,7 @@ export function CheckoutPage() {
       deliveryFeeCents,
       deliveryType,
       paymentMethod,
-      customerId: firebaseUser?.uid || guestCustomerId,
+      customerId: firebaseUser?.uid,
       customerPhone,
       rateLimitSubject: rateSubject,
     })
@@ -317,7 +379,6 @@ export function CheckoutPage() {
     customerPhone,
     appliedCouponCode,
     firebaseUser?.uid,
-    guestSession?.phone,
   ]);
 
   const handleApplyCoupon = async (overrideCode?: string) => {
@@ -334,10 +395,7 @@ export function CheckoutPage() {
 
     setValidatingCoupon(true);
     try {
-      const guestCustomerId = guestSession?.phone
-        ? `guest_${guestSession.phone.replace(/\D/g, '')}`
-        : undefined;
-      const rateSubject = firebaseUser?.uid || guestCustomerId || 'anon';
+      const rateSubject = firebaseUser?.uid || 'anon';
       const res = await validateCouponRealtime({
         store: liveStore,
         code: codeToTry,
@@ -345,7 +403,7 @@ export function CheckoutPage() {
         deliveryFeeCents,
         deliveryType,
         paymentMethod,
-        customerId: firebaseUser?.uid || guestCustomerId,
+        customerId: firebaseUser?.uid,
         customerPhone,
         rateLimitSubject: rateSubject,
       });
@@ -395,6 +453,8 @@ export function CheckoutPage() {
         if (data.bairro) setNeighborhood(data.bairro);
         if (data.localidade) setCity(data.localidade);
         if (data.uf) setStateUf(data.uf);
+        const matched = findCityByNameAndState(data.localidade, data.uf);
+        setAddressCityId(matched?.cityId || '');
       }
     } catch {
       // Ignore ViaCEP failure gracefully
@@ -411,6 +471,7 @@ export function CheckoutPage() {
     setNeighborhood(addr.neighborhood);
     setCity(addr.city);
     setStateUf(addr.state);
+    setAddressCityId(addr.cityId || findCityByNameAndState(addr.city, addr.state)?.cityId || '');
     setReference(addr.reference || '');
     if (typeof addr.lat === 'number' && typeof addr.lng === 'number') {
       setLat(addr.lat);
@@ -429,6 +490,7 @@ export function CheckoutPage() {
         if (street.trim().length < 2) return 'Informe o nome da rua/avenida.';
         if (!number.trim()) return 'Informe o número do endereço.';
         if (!neighborhood.trim()) return 'Informe o bairro.';
+        if (!city.trim()) return 'Informe a cidade do endereço.';
         if (!deliveryCalc.allowed) {
           return deliveryCalc.reason || 'Endereço fora da área de entrega.';
         }
@@ -450,6 +512,7 @@ export function CheckoutPage() {
 
   const goToStep = (next: CheckoutStep) => {
     setSubmitError('');
+    setSubmitDiagnostic(null);
     if (next > step) {
       const err = validateStep(next);
       if (err) {
@@ -457,8 +520,14 @@ export function CheckoutPage() {
         return;
       }
     }
-    if (step === 1 && !firebaseUser) {
-      loginAsGuest(customerName, formatPhoneBR(customerPhone));
+    if (step === 1 && (!firebaseUser || firebaseUser.isAnonymous)) {
+      void loginAsGuest(customerName, formatPhoneBR(customerPhone)).catch((authErr) => {
+        setSubmitError(
+          authErr instanceof Error
+            ? authErr.message
+            : 'Não foi possível iniciar sua sessão de convidado.'
+        );
+      });
     }
     setStep(next);
   };
@@ -466,6 +535,7 @@ export function CheckoutPage() {
   const handleConfirmOrder = async () => {
     if (!liveStore || submitting) return;
     setSubmitError('');
+    setSubmitDiagnostic(null);
 
     const err = validateStep(4);
     if (err) {
@@ -475,17 +545,40 @@ export function CheckoutPage() {
 
     setSubmitting(true);
     try {
-      // Save address if authenticated & opted-in
-      if (firebaseUser && deliveryType === 'delivery' && saveAddressChecked) {
+      // Save address if authenticated with a permanent account & opted-in (never blocks order creation if optional save fails)
+      if (isPermanentAccount && firebaseUser && deliveryType === 'delivery' && saveAddressChecked) {
         const addrRef = doc(collection(db, 'users', firebaseUser.uid, 'addresses'));
-        await setDoc(addrRef, {
-          id: addrRef.id,
-          uid: firebaseUser.uid,
-          label: sanitizeText(addressLabel || 'Casa', 50),
-          ...addressSnapshot,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          if (import.meta.env.DEV) {
+            console.debug('[CheckoutDebug]', {
+              step: 'checkout_save_address',
+              operation: 'create',
+              path: `users/${firebaseUser.uid}/addresses/${addrRef.id}`,
+            });
+          }
+          await setDoc(addrRef, {
+            id: addrRef.id,
+            uid: firebaseUser.uid,
+            label: sanitizeText(addressLabel.trim() || 'Casa', 50) || 'Casa',
+            ...addressSnapshot,
+            city: addressSnapshot.city || selectedCity.city,
+            state:
+              addressSnapshot.state && addressSnapshot.state.length >= 2
+                ? addressSnapshot.state
+                : selectedCity.state,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (addrErr) {
+          if (import.meta.env.DEV) {
+            console.error('[CheckoutDebug][DENIED]', {
+              step: 'checkout_save_address',
+              operation: 'create',
+              path: `users/${firebaseUser.uid}/addresses/${addrRef.id}`,
+              error: addrErr,
+            });
+          }
+        }
       }
 
       const result = await createOrder({
@@ -502,6 +595,7 @@ export function CheckoutPage() {
           : {}),
         ...(appliedCouponCode ? { couponCode: appliedCouponCode } : {}),
         ...(generalNotes.trim() ? { notes: generalNotes.trim() } : {}),
+        actorRole: effectiveRole,
         items: items.map((item) => {
           const grouped = new Map<string, string[]>();
           item.addons.forEach((a) => {
@@ -543,6 +637,18 @@ export function CheckoutPage() {
         anchor.click();
       }
     } catch (err) {
+      const diag =
+        extractPermissionDiagnostic(err) ||
+        (isPermissionDeniedError(err)
+          ? buildPermissionDiagnostic({
+              step: 'checkout_confirm_order',
+              operation: 'transaction',
+              path: `orders/*`,
+              role: effectiveRole,
+              error: err,
+            })
+          : null);
+      setSubmitDiagnostic(diag);
       setSubmitError(
         err instanceof Error ? err.message : 'Não foi possível finalizar seu pedido.'
       );
@@ -772,7 +878,7 @@ export function CheckoutPage() {
             <div>
               <h1 className="font-display text-lg font-bold">1. Identificação</h1>
               <p className="text-xs text-stone-500">
-                {firebaseUser
+                {isPermanentAccount
                   ? 'Pedido vinculado à sua conta autenticada.'
                   : 'Peça rapidamente como convidado ou entre com sua conta.'}
               </p>
@@ -805,7 +911,7 @@ export function CheckoutPage() {
             </div>
           </div>
 
-          {!firebaseUser && (
+          {!isPermanentAccount && (
             <p className="text-xs text-stone-500">
               Prefere salvar endereços na sua conta?{' '}
               <Link to="/entrar" className="font-semibold text-[#EA1D2C] underline">
@@ -832,6 +938,15 @@ export function CheckoutPage() {
       {step === 2 && (
         <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 space-y-5">
           <h2 className="font-display text-lg font-bold">2. Entrega e Horário</h2>
+
+          {!doesStoreServeCity(liveStore, selectedCity.cityId) && (
+            <div className="p-3.5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+              <strong>Atenção:</strong> {liveStore.name} não entrega em {selectedCity.city} - {selectedCity.state}.{' '}
+              {liveStore.deliveryConfig?.pickupEnabled !== false
+                ? 'Você pode optar por Retirar no balcão ou informar um endereço dentro da cidade atendida pela loja.'
+                : 'Informe um endereço dentro da cidade atendida pela loja.'}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -1035,7 +1150,7 @@ export function CheckoutPage() {
                 )}
               </div>
 
-              {firebaseUser && (
+              {isPermanentAccount && (
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
                     <input
@@ -1387,6 +1502,11 @@ export function CheckoutPage() {
           </div>
 
           {submitError && <p className="text-xs font-semibold text-red-600">{submitError}</p>}
+          <TechnicalErrorDetails
+            diagnostic={submitDiagnostic}
+            role={effectiveRole}
+            isMaster={isMaster}
+          />
 
           <div className="flex justify-between gap-3">
             <button

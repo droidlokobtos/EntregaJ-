@@ -254,7 +254,7 @@ export async function countCustomerOrdersForStore(
   customerPhone: string | undefined
 ): Promise<number> {
   let count = 0;
-  if (customerId && !customerId.startsWith('guest_')) {
+  if (customerId && !customerId.startsWith('manual_')) {
     try {
       const snap = await getDocs(
         query(collection(db, 'orders'), where('customerId', '==', customerId), limit(30))
@@ -267,15 +267,20 @@ export async function countCustomerOrdersForStore(
     }
   }
   const cleanPhone = normalizePhoneDigits(customerPhone);
-  if (count === 0 && cleanPhone.length >= 10) {
-    // Also detect prior phone usage in couponUsages to prevent 1st-order coupon abuse with new guest sessions
+  if (
+    count === 0 &&
+    cleanPhone.length >= 10 &&
+    customerId &&
+    !customerId.startsWith('manual_')
+  ) {
+    // Also detect prior usage in couponUsages for authenticated customers
     try {
       const uSnap = await getDocs(
-        query(collection(db, 'couponUsages'), where('customerId', '==', customerId || '_none_'), limit(10))
+        query(collection(db, 'couponUsages'), where('customerId', '==', customerId), limit(10))
       );
       if (!uSnap.empty) count = Math.max(count, uSnap.docs.filter((d) => d.data().status === 'applied').length);
     } catch {
-      // ignore if guest
+      // ignore
     }
   }
   return count;
@@ -341,7 +346,9 @@ export async function validateCouponRealtime(params: {
 
   const normalizedCode = normalizeCouponCode(code);
   const limitKey = `rl_${store.id}_${rateLimitSubject}`;
-  await checkAndRecordCouponRateLimit(limitKey, false);
+  if (normalizedCode) {
+    await checkAndRecordCouponRateLimit(limitKey, false);
+  }
 
   const autoPromotions = await listStoreAutoPromotions(store.id, true).catch(() => []);
   const customerOrderCount = await countCustomerOrdersForStore(store.id, customerId, customerPhone);
@@ -394,7 +401,7 @@ export async function validateCouponRealtime(params: {
   }
 
   let couponUserUsed = 0;
-  if (customerId && !customerId.startsWith('guest_')) {
+  if (customerId && !customerId.startsWith('manual_')) {
     try {
       const uSnap = await getDocs(
         query(

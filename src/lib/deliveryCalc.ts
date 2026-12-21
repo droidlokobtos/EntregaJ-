@@ -1,4 +1,5 @@
 import { CategorySchedule, DayKey, OrderAddressSnapshot, Store } from '../types/domain';
+import { doesStoreServeCity } from './cities';
 
 const DAY_KEYS: DayKey[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -132,6 +133,32 @@ export function calculateDeliveryFee(
 ): DeliveryCalculationResult {
   if (!address) {
     return { allowed: false, fee: 0, reason: 'Informe o endereço de entrega.' };
+  }
+
+  // City coverage enforcement (Rule 1)
+  if ((store.cityId || store.city) && (address.cityId || address.city)) {
+    const servesCity = doesStoreServeCity(store, {
+      cityId: address.cityId,
+      city: address.city,
+      state: address.state,
+    });
+    if (!servesCity) {
+      const storeLocation = store.city
+        ? `${store.city}${store.state ? `/${store.state}` : ''}`
+        : 'outra cidade';
+      const targetLocation = address.city
+        ? `${address.city}${address.state ? `/${address.state}` : ''}`
+        : 'o endereço informado';
+      const pickupHint =
+        store.deliveryConfig?.pickupEnabled !== false
+          ? ' Você pode optar por retirada no balcão.'
+          : '';
+      return {
+        allowed: false,
+        fee: 0,
+        reason: `Esta loja atende em ${storeLocation} e não entrega em ${targetLocation}.${pickupHint}`,
+      };
+    }
   }
 
   const config = store.deliveryConfig;

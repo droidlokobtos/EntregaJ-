@@ -55,7 +55,8 @@ export const DEFAULT_PLATFORM_GLOBAL_CONFIG: PlatformGlobalConfig = {
   featuredStoreIds: ['store_brasa_burger'],
   marketplaceCategories: ['Hambúrguer', 'Pizza', 'Açaí', 'Japonês', 'Marmita', 'Bebidas', 'Doces'],
   marketplaceDefaultSort: 'featured',
-  servedCities: ['São Paulo', 'Campinas', 'Guarulhos', 'Osasco'],
+  servedCities: ['São Paulo', 'Campinas', 'Belo Horizonte', 'Guarulhos', 'Osasco'],
+  activeCityIds: ['3550308', '3509502', '3106200', '3518800', '3534401'],
 };
 
 export interface ResolvedStoreMonthlyCharge {

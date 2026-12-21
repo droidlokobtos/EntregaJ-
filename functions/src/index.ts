@@ -1,16 +1,35 @@
-import { initializeApp } from 'firebase-admin/app';
+import { createHash } from 'crypto';
+import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 
 initializeApp();
-const db = getFirestore();
+const FIRESTORE_DATABASE_ID =
+  process.env?.['FIRESTORE_DATABASE_ID'] || 'ai-studio-ee47bbb6-b166-40bb-a98e-c78d983ceb2e';
+const db = getFirestore(FIRESTORE_DATABASE_ID);
 
 type DeliveryType = 'delivery' | 'pickup';
 type PaymentMethod = 'PIX_MANUAL' | 'DINHEIRO' | 'CARTAO_NA_ENTREGA';
 // App Check enforcement is optional and defaults to false; set ENFORCE_APP_CHECK="true" in Cloud Functions env to enable later.
 const ENFORCE_APP_CHECK = process.env?.['ENFORCE_APP_CHECK'] === 'true';
+const ALLOW_DEMO_SIMULATOR = process.env?.['ALLOW_DEMO_SIMULATOR'] !== 'false';
+const BOOTSTRAP_MASTER_EMAIL = 'wesleiwilliamemprego@gmail.com';
+const MAX_UNCONFIRMED_ORDERS_PER_HOUR = 3;
+const ORDER_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+
+function normalizePhoneDigitsForRateLimit(phone: string): string {
+  const raw = String(phone || '').replace(/[^0-9]/g, '');
+  if (/^55[0-9]{10,11}$/.test(raw)) {
+    return raw.slice(2);
+  }
+  return raw;
+}
+
+function sha256HexServer(input: string): string {
+  return createHash('sha256').update(input, 'utf8').digest('hex');
+}
 
 interface CreateOrderItemInput {
   productId: string;
@@ -39,6 +58,7 @@ interface CreateOrderPayload {
     lat?: number;
     lng?: number;
   };
+  deviceId?: string;
   paymentMethod: PaymentMethod;
   changeFor?: number;
   couponCode?: string;
@@ -513,12 +533,22 @@ export const createOrder = onCall<CreateOrderPayload>(
     throw new HttpsError('invalid-argument', 'Nome e telefone válidos são obrigatórios.');
   }
 
-  const customerId = request.auth?.uid
-    ? request.auth.uid
-    : `guest_${data.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)}`;
+  if (!request.auth?.uid) {
+    throw new HttpsError(
+      'unauthenticated',
+      'Autenticação obrigatória para criar pedidos (incluindo sessão anônima de convidado).'
+    );
+  }
+  const customerId = request.auth.uid;
+  const customerPhoneHash = sha256HexServer(normalizePhoneDigitsForRateLimit(customerPhone));
+  const rawDeviceId =
+    typeof data.deviceId === 'string' && /^[a-zA-Z0-9_-]{12,64}$/.test(data.deviceId)
+      ? data.deviceId
+      : '';
+  const deviceLimitKey = rawDeviceId ? `dev_${sha256HexServer(rawDeviceId)}` : '';
 
-  // Anti-abuse rate limit (max 10 orders per 5 minutes per customer/phone)
-  const rlKey = `ord_${request.auth?.uid || normalizePhoneDigits(customerPhone)}`;
+  // Anti-abuse burst rate limit (max 10 requests per 5 minutes per uid/phone)
+  const rlKey = `ord_${customerId}_${customerPhoneHash.slice(0, 16)}`;
   const rlRef = db.collection('rateLimits').doc(rlKey);
   const nowCheck = Date.now();
   await db.runTransaction(async (rlTx) => {
@@ -600,7 +630,15 @@ export const createOrder = onCall<CreateOrderPayload>(
     }
 
     const storeRef = db.collection('stores').doc(data.storeId);
-    const storeSnap = await tx.get(storeRef);
+    const uidLimitRef = db.collection('orderRateLimits').doc(`uid_${customerId}`);
+    const phoneLimitRef = db.collection('orderRateLimits').doc(`phone_${customerPhoneHash}`);
+    const deviceLimitRef = deviceLimitKey ? db.collection('orderRateLimits').doc(deviceLimitKey) : null;
+    const [storeSnap, uidLimitSnap, phoneLimitSnap, deviceLimitSnap] = await Promise.all([
+      tx.get(storeRef),
+      tx.get(uidLimitRef),
+      tx.get(phoneLimitRef),
+      deviceLimitRef ? tx.get(deviceLimitRef) : Promise.resolve(null),
+    ]);
     if (!storeSnap.exists) {
       throw new HttpsError('not-found', 'Estabelecimento não encontrado.');
     }
@@ -624,6 +662,49 @@ export const createOrder = onCall<CreateOrderPayload>(
     const openNow = isStoreOpenNow(store);
     if (!openNow && !(store.allowScheduledOrders && data.scheduledFor)) {
       throw new HttpsError('failed-precondition', 'Loja fechada no momento.');
+    }
+
+    if (data.deliveryType === 'delivery') {
+      const addrCityId =
+        typeof (data.address as { cityId?: string } | undefined)?.cityId === 'string'
+          ? String((data.address as { cityId?: string }).cityId).trim()
+          : '';
+      const addrCityNorm = String(data.address?.city || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+      const addrStateNorm = String(data.address?.state || '').trim().toUpperCase();
+      const storeServedIds: string[] = Array.isArray(store.servedCityIds)
+        ? store.servedCityIds.filter((x: unknown): x is string => typeof x === 'string')
+        : typeof store.cityId === 'string' && store.cityId
+          ? [store.cityId]
+          : [];
+      const storeCityNorm = String(store.city || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+      const storeStateNorm = String(store.state || '').trim().toUpperCase();
+
+      if (storeServedIds.length > 0 && addrCityId) {
+        if (!storeServedIds.includes(addrCityId)) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Esta loja não realiza entregas na cidade informada. Escolha retirada no balcão ou outra loja da sua cidade.'
+          );
+        }
+      } else if (storeCityNorm && addrCityNorm) {
+        const sameCity =
+          addrCityNorm === storeCityNorm &&
+          (!storeStateNorm || !addrStateNorm || addrStateNorm === storeStateNorm);
+        if (!sameCity && storeServedIds.length <= 1) {
+          throw new HttpsError(
+            'failed-precondition',
+            `Esta loja realiza entregas apenas em ${String(store.city)}${storeStateNorm ? ` - ${storeStateNorm}` : ''}.`
+          );
+        }
+      }
     }
 
     const productRefs = data.items.map((item) =>
@@ -836,6 +917,65 @@ export const createOrder = onCall<CreateOrderPayload>(
     );
     const confirmationCode = String(Math.floor(1000 + Math.random() * 9000));
 
+    const nowMs = nowTs.toMillis();
+    const limitEntries: Array<{
+      ref: FirebaseFirestore.DocumentReference;
+      snap: FirebaseFirestore.DocumentSnapshot;
+      id: string;
+      scope: 'device' | 'phone';
+    }> = [
+      { ref: uidLimitRef, snap: uidLimitSnap, id: `uid_${customerId}`, scope: 'device' },
+      { ref: phoneLimitRef, snap: phoneLimitSnap, id: `phone_${customerPhoneHash}`, scope: 'phone' },
+      ...(deviceLimitRef && deviceLimitSnap
+        ? [{ ref: deviceLimitRef, snap: deviceLimitSnap, id: deviceLimitKey, scope: 'device' as const }]
+        : []),
+    ];
+
+    const rateLimitWrites: Array<{ ref: FirebaseFirestore.DocumentReference; payload: Record<string, unknown> }> = [];
+    for (const entry of limitEntries) {
+      if (!entry.snap.exists) {
+        rateLimitWrites.push({
+          ref: entry.ref,
+          payload: {
+            id: entry.id,
+            scope: entry.scope,
+            windowStart: FieldValue.serverTimestamp(),
+            unconfirmedCount: 1,
+            lastOrderId: orderRef.id,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+        });
+      } else {
+        const d = entry.snap.data()!;
+        const startMs = d.windowStart?.toMillis ? d.windowStart.toMillis() : 0;
+        const expired = nowMs - startMs >= ORDER_RATE_LIMIT_WINDOW_MS;
+        const currentCount = Math.max(0, Number(d.unconfirmedCount || 0));
+        if (!expired && currentCount >= MAX_UNCONFIRMED_ORDERS_PER_HOUR) {
+          const waitMin = Math.max(1, Math.ceil((ORDER_RATE_LIMIT_WINDOW_MS - (nowMs - startMs)) / 60_000));
+          throw new HttpsError(
+            'resource-exhausted',
+            `Limite atingido: máximo de ${MAX_UNCONFIRMED_ORDERS_PER_HOUR} pedidos aguardando confirmação por hora para este telefone ou dispositivo. Tente novamente em cerca de ${waitMin} min ou aguarde a loja confirmar.`
+          );
+        }
+        rateLimitWrites.push({
+          ref: entry.ref,
+          payload: {
+            id: entry.id,
+            scope: entry.scope,
+            windowStart: expired ? FieldValue.serverTimestamp() : d.windowStart,
+            unconfirmedCount: expired ? 1 : currentCount + 1,
+            lastOrderId: orderRef.id,
+            ...(d.lastReleasedOrderId ? { lastReleasedOrderId: d.lastReleasedOrderId } : {}),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    for (const w of rateLimitWrites) {
+      tx.set(w.ref, w.payload);
+    }
+
     tx.set(orderRef, {
       id: orderRef.id,
       orderNumber,
@@ -845,6 +985,7 @@ export const createOrder = onCall<CreateOrderPayload>(
       storeWhatsapp: store.whatsapp,
       customerId,
       customerDisplayName: customerName,
+      customerPhoneHash,
       status: 'RECEBIDO',
       statusHistory: [
         {
@@ -931,6 +1072,261 @@ export const createOrder = onCall<CreateOrderPayload>(
 
   return result;
 });
+
+/**
+ * Role-verified Admin SDK simulator for "Simular novo pedido".
+ * Never touches or loosens customer web Security Rules; strictly validates
+ * Master, Store Owner, or active Staff with updateOrderStatus permission.
+ */
+export const simulateDemoOrder = onCall<{ storeId: string }>(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!ALLOW_DEMO_SIMULATOR) {
+      throw new HttpsError('failed-precondition', 'Simulador de pedidos desabilitado neste ambiente.');
+    }
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Autenticação obrigatória para simular pedidos.');
+    }
+    const token = request.auth.token;
+    const isVerified = token.email_verified === true || Boolean(token.phone_number);
+    if (!isVerified) {
+      throw new HttpsError('permission-denied', 'Conta verificada obrigatória para simular pedidos.');
+    }
+
+    const storeId = String(request.data?.storeId || '').trim();
+    if (!storeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(storeId)) {
+      throw new HttpsError('invalid-argument', 'ID de loja inválido.');
+    }
+
+    const uid = request.auth.uid;
+    const storeRef = db.collection('stores').doc(storeId);
+    const [storeSnap, adminSnap, staffSnap] = await Promise.all([
+      storeRef.get(),
+      db.collection('admins').doc(uid).get(),
+      storeRef.collection('staff').doc(uid).get(),
+    ]);
+
+    if (!storeSnap.exists) {
+      throw new HttpsError('not-found', 'Estabelecimento não encontrado.');
+    }
+    const store = storeSnap.data()!;
+    const isMaster =
+      (token.email === BOOTSTRAP_MASTER_EMAIL && token.email_verified === true) ||
+      (adminSnap.exists && adminSnap.data()?.active !== false);
+    const isOwner = store.ownerId === uid;
+    const isAuthorizedStaff =
+      staffSnap.exists &&
+      staffSnap.data()?.active === true &&
+      staffSnap.data()?.permissions?.updateOrderStatus === true;
+
+    if (!isMaster && !isOwner && !isAuthorizedStaff) {
+      throw new HttpsError(
+        'permission-denied',
+        'Apenas Master, Dono da loja ou equipe com permissão de pedidos pode simular pedidos.'
+      );
+    }
+
+    if (store.status !== 'active' || store.subscriptionStatus === 'blocked') {
+      throw new HttpsError('failed-precondition', 'Estabelecimento inativo ou com assinatura bloqueada.');
+    }
+
+    const prodSnap = await storeRef
+      .collection('products')
+      .where('available', '==', true)
+      .limit(6)
+      .get();
+    if (prodSnap.empty) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Cadastre pelo menos 1 produto ativo no cardápio antes de simular um pedido.'
+      );
+    }
+
+    const products = prodSnap.docs.map((d) => ({ ...d.data(), id: String(d.data().id || d.id) }));
+    const chosenProd =
+      products.find(
+        (p) =>
+          (!Array.isArray(p.variations) || p.variations.length === 0) &&
+          (!Array.isArray(p.addonGroups) ||
+            p.addonGroups.every((g: { required?: boolean }) => !g.required))
+      ) || products[0];
+
+    const hasPromo =
+      typeof chosenProd.promoPrice === 'number' &&
+      chosenProd.promoPrice > 0 &&
+      chosenProd.promoPrice < Number(chosenProd.price || 0);
+    const variations = Array.isArray(chosenProd.variations) ? chosenProd.variations : [];
+    const chosenVar = variations.length > 0 ? variations[0] : null;
+    const basePriceCents = chosenVar
+      ? reaisToCents(Number(chosenVar.price))
+      : hasPromo
+        ? reaisToCents(Number(chosenProd.promoPrice))
+        : reaisToCents(Number(chosenProd.price || 0));
+
+    const quantity = 2;
+    const lineTotalCents = basePriceCents * quantity;
+    const deliveryType: DeliveryType = Math.random() < 0.25 ? 'pickup' : 'delivery';
+    const deliveryFeeCents =
+      deliveryType === 'delivery' ? reaisToCents(Number(store.deliveryFeeBase ?? 0)) : 0;
+
+    const payCfg = (store.paymentConfig || {}) as Record<string, unknown>;
+    const pixActive =
+      payCfg.pixEnabled === true && typeof payCfg.pixKey === 'string' && payCfg.pixKey.trim().length >= 5;
+    const paymentMethod: PaymentMethod =
+      deliveryType === 'pickup' && pixActive ? 'PIX_MANUAL' : 'CARTAO_NA_ENTREGA';
+
+    const nowMs = Date.now();
+    const pricing = evaluateServerOrderPricing({
+      store,
+      items: [
+        {
+          productId: chosenProd.id,
+          categoryId: chosenProd.categoryId ? String(chosenProd.categoryId) : undefined,
+          name: String(chosenProd.name),
+          quantity,
+          unitPriceCents: basePriceCents,
+          isPromoPrice: Boolean(hasPromo && !chosenVar),
+        },
+      ],
+      deliveryFeeCents,
+      deliveryType,
+      paymentMethod,
+      coupon: null,
+      autoPromotions: [],
+      customerOrderCount: 0,
+      couponUserUsed: 0,
+      distanceKm: 2.5,
+      nowMs,
+    });
+
+    const idempotencyKey = `sim_${nowMs}_${Math.random().toString(36).slice(2, 10)}`;
+    const customerId = `manual_${idempotencyKey.slice(0, 28)}`;
+    const customerName = 'Cliente Demonstração (Teste)';
+    const customerPhone = '(11) 99123-4567';
+
+    const res = await db.runTransaction(async (tx) => {
+      const counterRef = db.collection('storeCounters').doc(storeId);
+      const counterSnap = await tx.get(counterRef);
+      const nextNum = counterSnap.exists ? Number(counterSnap.data()?.nextOrderNumber || 0) + 1 : 1;
+      tx.set(
+        counterRef,
+        {
+          storeId,
+          nextOrderNumber: nextNum,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      const orderNumber = String(nextNum).padStart(4, '0');
+      const orderRef = db.collection('orders').doc();
+      const paymentStatus = paymentMethod === 'PIX_MANUAL' ? 'aguardando_comprovante' : 'pending';
+      const defaultEta = Math.max(
+        1,
+        Math.min(
+          360,
+          Math.round((Number(store.estimatedTimeMin || 25) + Number(store.estimatedTimeMax || 40)) / 2)
+        )
+      );
+
+      tx.set(orderRef, {
+        id: orderRef.id,
+        orderNumber,
+        storeId,
+        storeName: String(store.name || 'Loja').slice(0, 120),
+        storeSlug: String(store.slug || storeId).toLowerCase(),
+        storeWhatsapp: String(store.whatsapp || '5511999999999'),
+        customerId,
+        customerDisplayName: customerName,
+        status: 'RECEBIDO',
+        statusHistory: [
+          {
+            status: 'RECEBIDO',
+            at: nowMs,
+            by: uid,
+            byUid: uid,
+            byName: String(token.name || token.email || 'Equipe'),
+          },
+        ],
+        items: [
+          {
+            productId: chosenProd.id,
+            ...(chosenProd.categoryId ? { categoryId: String(chosenProd.categoryId) } : {}),
+            name: String(chosenProd.name),
+            quantity,
+            unitPrice: centsToReais(basePriceCents),
+            lineTotal: centsToReais(lineTotalCents),
+            ...(chosenVar ? { variationName: String(chosenVar.name) } : {}),
+            addons: [],
+            notes: 'Pedido simulado pelo painel',
+          },
+        ],
+        deliveryType,
+        estimatedMinutes: defaultEta,
+        source: 'manual',
+        subtotal: centsToReais(Number(pricing.snapshot.subtotalCents)),
+        deliveryFee: centsToReais(Number(pricing.snapshot.deliveryFeeChargedCents)),
+        discount: centsToReais(Number(pricing.snapshot.totalDiscountCents)),
+        total: centsToReais(Number(pricing.snapshot.totalCents)),
+        financialSnapshot: { ...pricing.snapshot, paymentMethod },
+        paymentMethod,
+        paymentStatus,
+        ...(paymentMethod === 'PIX_MANUAL' ? { pixExpiresAt: nowMs + 30 * 60_000 } : {}),
+        pixKitchenReleased: paymentMethod !== 'PIX_MANUAL',
+        idempotencyKey,
+        deliverySummary:
+          deliveryType === 'delivery'
+            ? `Jardins · ${String(store.city || 'São Paulo')}`
+            : 'Retirada no balcão',
+        ...(deliveryType === 'delivery'
+          ? {
+              confirmationCode: String(Math.floor(1000 + Math.random() * 9000)),
+              dispatchStatus: 'AGUARDANDO',
+              courierPayout: centsToReais(Number(pricing.snapshot.courierPayoutCents)),
+              courierPayoutStatus: 'pending',
+            }
+          : {}),
+        notes: 'Pedido de demonstração (Simulador)',
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(orderRef.collection('private').doc('customer'), {
+        orderId: orderRef.id,
+        storeId,
+        customerId,
+        customerName,
+        customerPhone,
+        ...(deliveryType === 'delivery'
+          ? {
+              address: {
+                cep: '01413-000',
+                street: 'Rua Oscar Freire',
+                number: '420',
+                neighborhood: 'Jardins',
+                city: String(store.city || 'São Paulo'),
+                state: String(store.state || 'SP'),
+                ...(store.cityId ? { cityId: String(store.cityId) } : {}),
+                reference: 'Pedido de demonstração',
+              },
+            }
+          : {}),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection('orderIdempotency').doc(idempotencyKey), {
+        key: idempotencyKey,
+        orderId: orderRef.id,
+        customerId,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return { orderId: orderRef.id, orderNumber };
+    });
+
+    return res;
+  }
+);
 
 // =========================================================================
 // FASE 4: FIFO DISPATCH ENGINE, TRIGGERS & SCHEDULED HEARTBEAT/OFFER SWEEP
@@ -1725,6 +2121,35 @@ export const onOrderUpdatedPush = onDocumentUpdated('orders/{orderId}', async (e
   const orderNum = String(after.orderNumber || '');
   const storeName = String(after.storeName || 'Loja');
   const customerId = String(after.customerId || '');
+  const customerPhoneHash = typeof after.customerPhoneHash === 'string' ? after.customerPhoneHash : '';
+
+  // 0) When store confirms RECEBIDO -> CONFIRMADO, idempotently release 1 unconfirmed rate-limit slot
+  if (before.status === 'RECEBIDO' && after.status === 'CONFIRMADO' && after.source !== 'manual') {
+    const keys = [
+      ...(customerId ? [`uid_${customerId}`] : []),
+      ...(customerPhoneHash ? [`phone_${customerPhoneHash}`] : []),
+    ];
+    await Promise.all(
+      keys.map((key) =>
+        db
+          .runTransaction(async (tx) => {
+            const ref = db.collection('orderRateLimits').doc(key);
+            const snap = await tx.get(ref);
+            if (!snap.exists) return;
+            const d = snap.data()!;
+            if (d.lastReleasedOrderId === orderId) return;
+            const currentCount = Math.max(0, Number(d.unconfirmedCount || 0));
+            if (currentCount <= 0) return;
+            tx.update(ref, {
+              unconfirmedCount: currentCount - 1,
+              lastReleasedOrderId: orderId,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          })
+          .catch(() => {})
+      )
+    );
+  }
 
   // 1) Customer signalled Pix proof sent -> notify Store
   if (!before.pixProofNotifiedAt && after.pixProofNotifiedAt) {
@@ -2375,4 +2800,224 @@ export const renderStoreMeta = onRequest(async (req, res) => {
   // For regular browsers, redirect cleanly to the SPA bundle entry with hash-free path preserved via hosting index
   res.redirect(302, `${origin}/?redirect=${encodeURIComponent(req.path)}`);
 });
+
+const ENABLE_ORDER_DIAGNOSTICS = process.env?.['ENABLE_ORDER_DIAGNOSTICS'] === 'true';
+
+/**
+ * Master-only diagnostic Cloud Function (disabled by default in production unless
+ * ENABLE_ORDER_DIAGNOSTICS="true"). Uses service-account credentials against the
+ * Firebase Rules REST API (`firebaserules.googleapis.com/v1`) to fetch the PUBLISHED
+ * ruleset bound to `FIRESTORE_DATABASE_ID` and run `testRuleset` to report the exact
+ * line/column of any denied rule expression.
+ */
+export const diagnoseOrderRules = onCall(
+  { region: 'southamerica-east1', enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!ENABLE_ORDER_DIAGNOSTICS) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Diagnóstico de regras desativado em produção por padrão (defina ENABLE_ORDER_DIAGNOSTICS=true apenas em ambiente de diagnóstico).'
+      );
+    }
+
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Autenticação Master obrigatória.');
+    }
+
+    const tokenEmail = String(request.auth.token.email || '');
+    const emailVerified = request.auth.token.email_verified === true;
+    let isMaster = tokenEmail === BOOTSTRAP_MASTER_EMAIL && emailVerified;
+    if (!isMaster) {
+      const admSnap = await db.collection('admins').doc(request.auth.uid).get();
+      isMaster = admSnap.exists && admSnap.data()?.active !== false;
+    }
+    if (!isMaster) {
+      throw new HttpsError('permission-denied', 'Apenas usuários Master podem executar o diagnóstico.');
+    }
+
+    const payload = (request.data || {}) as {
+      storeId?: string;
+      orderSource?: 'web' | 'manual';
+      customerId?: string;
+      hasPhoneHash?: boolean;
+    };
+
+    const projectId =
+      process.env?.['GCLOUD_PROJECT'] || process.env?.['GCP_PROJECT'] || 'modular-bongo-7m2sj';
+    const tokenInfo = await applicationDefault().getAccessToken();
+    const accessToken = tokenInfo.access_token;
+
+    // 1. Resolve the ACTUAL PUBLISHED release for this named Firestore database
+    const releaseName = `projects/${projectId}/releases/cloud.firestore/${FIRESTORE_DATABASE_ID}`;
+    const releaseRes = await fetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!releaseRes.ok) {
+      return {
+        available: false,
+        databaseId: FIRESTORE_DATABASE_ID,
+        error: `Não foi possível consultar o release publicado (${releaseRes.status}).`,
+      };
+    }
+    const releaseJson = (await releaseRes.json()) as {
+      rulesetName?: string;
+      updateTime?: string;
+    };
+    const rulesetName = releaseJson.rulesetName;
+    if (!rulesetName) {
+      return {
+        available: false,
+        databaseId: FIRESTORE_DATABASE_ID,
+        error: 'Release publicado sem rulesetName associado.',
+      };
+    }
+
+    const storeId = String(payload.storeId || 'store-brava-burger').replace(/[^a-zA-Z0-9_-]/g, '');
+    const orderSource = payload.orderSource === 'manual' ? 'manual' : 'web';
+    const customerId = String(payload.customerId || request.auth.uid).replace(/[^a-zA-Z0-9_-]/g, '');
+    const testOrderId = 'diag_rules_api_ord';
+    const testKey = 'diag_rules_api_key';
+
+    const authContext = {
+      uid: request.auth.uid,
+      token: {
+        sub: request.auth.uid,
+        ...(tokenEmail ? { email: tokenEmail } : {}),
+        ...(emailVerified ? { email_verified: true } : {}),
+      },
+    };
+
+    const testCases = [
+      {
+        stepId: 'isolated_order',
+        path: `/databases/${FIRESTORE_DATABASE_ID}/documents/orders/${testOrderId}`,
+        operation: 'create',
+        resource: {
+          id: testOrderId,
+          orderNumber: '0001',
+          storeId,
+          storeName: 'Diag Store',
+          storeSlug: 'diag-store',
+          storeWhatsapp: '5511999990000',
+          customerId,
+          customerDisplayName: 'Diag Customer',
+          status: 'RECEBIDO',
+          statusHistory: [{ status: 'RECEBIDO', at: 1700000000000 }],
+          items: [{ productId: 'prod_diag', quantity: 1, unitPrice: 10, lineTotal: 10 }],
+          deliveryType: 'pickup',
+          source: orderSource,
+          subtotal: 10,
+          deliveryFee: 0,
+          discount: 0,
+          total: 10,
+          paymentMethod: 'DINHEIRO',
+          paymentStatus: 'pending',
+          idempotencyKey: testKey,
+        },
+      },
+      {
+        stepId: 'isolated_private',
+        path: `/databases/${FIRESTORE_DATABASE_ID}/documents/orders/${testOrderId}/private/customer`,
+        operation: 'create',
+        resource: {
+          orderId: testOrderId,
+          storeId,
+          customerId,
+          customerName: 'Diag Customer',
+          customerPhone: '(11) 99999-0000',
+        },
+      },
+      {
+        stepId: 'isolated_idempotency',
+        path: `/databases/${FIRESTORE_DATABASE_ID}/documents/orderIdempotency/${testKey}`,
+        operation: 'create',
+        resource: {
+          key: testKey,
+          orderId: testOrderId,
+          customerId,
+        },
+      },
+      {
+        stepId: 'isolated_counter',
+        path: `/databases/${FIRESTORE_DATABASE_ID}/documents/storeCounters/${storeId}`,
+        operation: 'create',
+        resource: {
+          storeId,
+          nextOrderNumber: 1,
+        },
+      },
+    ];
+
+    const testRes = await fetch(`https://firebaserules.googleapis.com/v1/${rulesetName}:test`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        testSuite: {
+          testCases: testCases.map((tc) => ({
+            expectation: 'ALLOW',
+            request: {
+              auth: authContext,
+              method: tc.operation,
+              path: tc.path,
+              resource: { data: tc.resource },
+            },
+            expressionReportLevel: 'SHORT',
+            pathEncoding: 'PLAIN',
+          })),
+        },
+      }),
+    });
+
+    if (!testRes.ok) {
+      return {
+        available: false,
+        rulesetName,
+        releaseUpdateTime: releaseJson.updateTime,
+        databaseId: FIRESTORE_DATABASE_ID,
+        error: `firebaserules testRuleset retornou HTTP ${testRes.status}.`,
+      };
+    }
+
+    const testJson = (await testRes.json()) as {
+      testResults?: Array<{
+        state?: string;
+        debugMessages?: string[];
+        errorPosition?: { line?: number; column?: number };
+        visitedExpressions?: Array<{
+          sourcePosition?: { line?: number; column?: number };
+          value?: unknown;
+        }>;
+      }>;
+    };
+
+    const steps = testCases.map((tc, idx) => {
+      const tr = testJson.testResults?.[idx];
+      const failedVisit = tr?.visitedExpressions?.find((v) => v.value === false);
+      const pos = tr?.errorPosition || failedVisit?.sourcePosition;
+      return {
+        stepId: tc.stepId,
+        path: tc.path.replace(`/databases/${FIRESTORE_DATABASE_ID}/documents/`, ''),
+        operation: tc.operation,
+        state: tr?.state === 'SUCCESS' ? 'ALLOW' : 'DENY',
+        ...(pos?.line ? { exactLine: pos.line } : {}),
+        ...(pos?.column ? { exactColumn: pos.column } : {}),
+        ...(tr?.debugMessages && tr.debugMessages.length > 0
+          ? { debugMessages: tr.debugMessages }
+          : {}),
+      };
+    });
+
+    return {
+      available: true,
+      rulesetName,
+      releaseUpdateTime: releaseJson.updateTime,
+      databaseId: FIRESTORE_DATABASE_ID,
+      steps,
+    };
+  }
+);
+
 

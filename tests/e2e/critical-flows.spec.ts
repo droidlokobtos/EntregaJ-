@@ -57,22 +57,16 @@ test.describe('EntregaJá — Fluxos Críticos E2E', () => {
     }
   });
 
-  test('3. Entregador acessa painel, verifica fila online e diagnóstico de alertas', async ({ page }) => {
+  test('3. Rota /entregador redireciona visitante não autorizado para / sem vazar UI operacional', async ({ page }) => {
     await page.goto(`${BASE_URL}/entregador`);
+    await expect(page).toHaveURL(new RegExp(`^${BASE_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
     await expect(page.locator('body')).toBeVisible();
-    // Quando deslogado redireciona ou exibe entrada; quando logado exibe toggle ONLINE/OFFLINE
-    const hasAuthOrCourierUi = await page
-      .locator('text=/entregador|entrar|online|offline/i')
-      .first()
-      .isVisible();
-    expect(hasAuthOrCourierUi).toBeTruthy();
   });
 
-  test('4. Cancelamento exige motivo obrigatório e mantém integridade de auditoria', async ({ page }) => {
+  test('4. Rota /painel/pedidos bloqueia acesso sem autenticação e redireciona para /', async ({ page }) => {
     await page.goto(`${BASE_URL}/painel/pedidos`);
+    await expect(page).toHaveURL(new RegExp(`^${BASE_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
     await expect(page.locator('body')).toBeVisible();
-    // Valida carregamento seguro do painel de pedidos (ou redirecionamento para /auth quando sem sessão)
-    await expect(page).toHaveURL(/\/(painel|auth)/);
   });
 
   test('5. Validação de cupom (código inválido retorna erro claro em PT-BR)', async ({ page }) => {
@@ -88,15 +82,15 @@ test.describe('EntregaJá — Fluxos Críticos E2E', () => {
     }
   });
 
-  test('6. Central de Ajuda /ajuda, PWA offline fallback, manifests e RBAC', async ({ page }) => {
+  test('6. Central de Ajuda /ajuda (isolada para cliente), PWA offline fallback e manifests', async ({ page }) => {
     await page.goto(`${BASE_URL}/ajuda`);
     await expect(
       page.getByRole('heading', { name: /dúvidas frequentes e suporte rápido/i })
     ).toBeVisible();
 
-    // Testa filtro de perfil (role="tab") na Central de Ajuda
-    await page.getByRole('tab', { name: /lojista/i }).click();
-    await expect(page.locator('body')).toContainText(/como confirmar um pagamento pix com segurança/i);
+    // Regra 2: Visitante / cliente puro NÃO vê aba "Lojista" ou "Entregador" na Central de Ajuda
+    await expect(page.getByRole('tab', { name: /lojista/i })).toHaveCount(0);
+    await expect(page.locator('body')).toContainText(/como funciona o pagamento via pix/i);
     await expect(page.getByRole('link', { name: /suporte no whatsapp/i })).toBeVisible();
 
     // Verifica página offline estática e manifests dos escopos instaláveis

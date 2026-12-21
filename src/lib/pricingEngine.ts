@@ -43,6 +43,11 @@ export interface CouponValidationOutcome {
   target: 'subtotal' | 'shipping';
 }
 
+export interface OrderPricingEvaluation {
+  snapshot: OrderFinancialSnapshot;
+  couponOutcome?: CouponValidationOutcome;
+}
+
 const DAY_KEYS: DayKey[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 function getDayKeyAndHhmm(nowMs: number): { dayKey: DayKey; hhmm: string } {

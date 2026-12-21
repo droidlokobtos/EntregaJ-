@@ -347,6 +347,9 @@ export interface Store {
   rating?: number;
   reviewCount?: number;
   city?: string;
+  state?: string;
+  cityId?: string;
+  servedCityIds?: string[];
   address?: string;
   lat?: number;
   lng?: number;
@@ -387,6 +390,9 @@ export interface UserProfile {
   photoURL?: string;
   role: UserRole;
   activeStoreId?: string;
+  preferredCityId?: string;
+  preferredCity?: string;
+  preferredState?: string;
   lgpdConsentAt?: unknown;
   termsAcceptedVersion?: string;
   privacyAcceptedVersion?: string;
@@ -418,6 +424,7 @@ export interface CustomerAddress {
   neighborhood: string;
   city: string;
   state: string;
+  cityId?: string;
   reference?: string;
   lat?: number;
   lng?: number;
@@ -733,6 +740,7 @@ export interface OrderAddressSnapshot {
   neighborhood: string;
   city: string;
   state: string;
+  cityId?: string;
   reference?: string;
   lat?: number;
   lng?: number;
@@ -754,6 +762,7 @@ export interface Order {
   storeWhatsapp: string;
   customerId: string;
   customerDisplayName: string;
+  customerPhoneHash?: string;
   status: OrderStatus;
   statusHistory: OrderStatusHistoryEntry[];
   items: OrderItem[];
@@ -1134,6 +1143,7 @@ export interface MarketplaceBanner {
   subtitle?: string;
   imageUrl: string;
   linkUrl?: string;
+  cityId?: string;
   active: boolean;
   sortOrder: number;
 }
@@ -1175,7 +1185,21 @@ export interface PlatformGlobalConfig {
   marketplaceCategories: string[];
   marketplaceDefaultSort: 'featured' | 'rating' | 'fastest' | 'lowest_fee';
   servedCities: string[];
+  /** Official 7-digit IBGE codes for cities officially active/released in the marketplace. */
+  activeCityIds?: string[];
   updatedAt?: unknown;
+}
+
+export interface CityInterestLead {
+  id: string;
+  cityId: string;
+  city: string;
+  state: string;
+  name: string;
+  contact: string;
+  lgpdConsent: boolean;
+  uid?: string;
+  createdAt?: unknown;
 }
 
 export type SupportTicketType =

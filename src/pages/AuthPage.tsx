@@ -3,19 +3,28 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmationResult } from 'firebase/auth';
 import { collection, doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import {
+  Bike,
+  Briefcase,
   CheckCircle2,
+  Compass,
   LogOut,
+  MapPin,
   Moon,
   Phone,
   Plus,
   Shield,
+  ShoppingBag,
   Sparkles,
   Store as StoreIcon,
   Sun,
+  Ticket,
   UserCheck,
 } from 'lucide-react';
+import { CityPickerField } from '../components/CitySelector';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { useAuth } from '../contexts/AuthContext';
+import { useCity } from '../contexts/CityContext';
+import { buildServedCityIds, DEFAULT_CITY } from '../lib/cities';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCentsBRL } from '../lib/money';
 import { isDemoToolsEnabled, seedDemoPlatformData } from '../lib/seedData';
@@ -43,8 +52,14 @@ export function AuthPage() {
     pendingInvites,
     activeStore,
     isMaster,
+    hasStoreAccess,
+    isApprovedCourier,
+    hasAnyManagementRole,
+    viewMode,
+    setViewMode,
     effectiveRole,
     guestSession,
+    isAnonymousGuest,
     darkMode,
     toggleDarkMode,
     signInWithGoogle,
@@ -57,6 +72,7 @@ export function AuthPage() {
     acceptLgpdConsent,
     refreshSessionData,
   } = useAuth();
+  const { selectedCity, setSelectorOpen } = useCity();
 
   const [tab, setTab] = useState<AuthTab>('google');
   const [authError, setAuthError] = useState('');
@@ -71,15 +87,25 @@ export function AuthPage() {
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
 
-  // New Store creation state
+  // New Store creation state (only available to authorized owners/masters in staff mode)
   const [showCreateStore, setShowCreateStore] = useState(false);
   const [storeName, setStoreName] = useState('');
   const [storeSlug, setStoreSlug] = useState('');
   const [storeCategory, setStoreCategory] = useState('Hambúrgueres');
   const [storeWhatsapp, setStoreWhatsapp] = useState('');
+  const [storeCityId, setStoreCityId] = useState(selectedCity.cityId || DEFAULT_CITY.cityId);
+  const [storeCityName, setStoreCityName] = useState(selectedCity.city || DEFAULT_CITY.city);
+  const [storeStateUf, setStoreStateUf] = useState(selectedCity.state || DEFAULT_CITY.state);
   const [createMessage, setCreateMessage] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [seedFeedback, setSeedFeedback] = useState('');
+
+  const isPermanentUser = Boolean(firebaseUser && !isAnonymousGuest);
+  // STRICT RULE 2: Pure customers and staff in "Modo cliente" NEVER see store/management/master sections
+  const showManagementSections = hasAnyManagementRole && viewMode === 'staff';
+  const canCreateNewStore =
+    showManagementSections &&
+    (isMaster || memberships.some((m) => m.role === 'DONO'));
 
   const handleGoogleLogin = async () => {
     setAuthError('');
@@ -115,7 +141,7 @@ export function AuthPage() {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes('operation-not-allowed') || msg.includes('auth/')) {
         setAuthError(
-          'Login por SMS requer ativação do provedor Telefone no Console do Firebase (Authentication > Sign-in method > Telefone). Enquanto isso, use o login Google ou Convidado.'
+          'Login por SMS requer ativação do provedor Telefone no Console do Firebase. Enquanto isso, use o login Google ou Convidado.'
         );
       } else {
         setAuthError(msg);
@@ -141,7 +167,7 @@ export function AuthPage() {
     }
   };
 
-  const handleGuestSubmit = (e: React.FormEvent) => {
+  const handleGuestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
     if (guestName.trim().length < 2) {
@@ -152,17 +178,32 @@ export function AuthPage() {
       setAuthError('Informe um telefone válido com DDD.');
       return;
     }
-    loginAsGuest(guestName.trim(), formatPhoneBR(guestPhone));
-    navigate('/');
+    setAuthBusy(true);
+    try {
+      await loginAsGuest(guestName.trim(), formatPhoneBR(guestPhone));
+      navigate('/');
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível iniciar a sessão de convidado.'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser) return;
+    if (!firebaseUser || !canCreateNewStore) return;
     setCreateMessage('');
     const normalizedSlug = slugifyStoreName(storeSlug || storeName);
     if (!isValidSlug(normalizedSlug)) {
       setCreateMessage('Slug inválido. Use apenas letras minúsculas, números e hífens.');
+      return;
+    }
+    if (!storeCityId || !storeCityName || !storeStateUf) {
+      setCreateMessage('Selecione a cidade e o estado da loja (IBGE).');
       return;
     }
     const cleanWhatsapp = storeWhatsapp.replace(/\D/g, '');
@@ -194,6 +235,10 @@ export function AuthPage() {
         name: cleanName,
         description: 'Estabelecimento parceiro EntregaJá.',
         category: storeCategory,
+        city: storeCityName,
+        state: storeStateUf,
+        cityId: storeCityId,
+        servedCityIds: buildServedCityIds(storeCityId),
         status: 'active',
         isOpen: true,
         commissionRate: 0,
@@ -273,7 +318,7 @@ export function AuthPage() {
   };
 
   const handleSeedDemo = async () => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || !isMaster) return;
     setSeeding(true);
     setSeedFeedback('');
     try {
@@ -304,10 +349,12 @@ export function AuthPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold">
-            {firebaseUser ? 'Sua conta e acessos' : 'Entrar no EntregaJá'}
+            {isPermanentUser ? 'Sua conta' : 'Entrar no EntregaJá'}
           </h1>
           <p className="text-sm text-stone-600 dark:text-stone-400">
-            Autenticação segura, troca de estabelecimentos e controle de privacidade LGPD.
+            {showManagementSections
+              ? 'Autenticação segura, troca de estabelecimentos e controle de privacidade LGPD.'
+              : 'Gerencie sua conta, sua cidade de entrega, notificações e privacidade LGPD.'}
           </p>
         </div>
         <button
@@ -320,7 +367,7 @@ export function AuthPage() {
         </button>
       </div>
 
-      {!firebaseUser ? (
+      {!isPermanentUser ? (
         <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 sm:p-8 space-y-6">
           <div className="grid grid-cols-3 gap-2 max-md:gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-2xl">
             <button
@@ -376,7 +423,7 @@ export function AuthPage() {
           {tab === 'google' && (
             <div className="space-y-4">
               <p className="text-sm text-stone-600 dark:text-stone-400">
-                Recomendado para estabelecimentos, funcionários, clientes e administrador Master. Acesso imediato e verificado.
+                Entre rapidamente com sua conta Google para salvar endereços, acompanhar pedidos e usar cupons na sua cidade.
               </p>
               <button
                 type="button"
@@ -393,7 +440,7 @@ export function AuthPage() {
           {tab === 'phone' && (
             <div className="space-y-4">
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Para clientes, entregadores e equipe vinculada por celular. Caso ainda não tenha habilitado SMS no projeto Firebase, ative Authentication &gt; Sign-in method &gt; Telefone no console.
+                Entre usando seu número de celular com verificação por SMS.
               </p>
               <div id="recaptcha-container" />
               {!otpConfirm ? (
@@ -479,14 +526,19 @@ export function AuthPage() {
               </div>
               <button
                 type="submit"
-                className="max-md:w-full px-6 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-semibold"
+                disabled={authBusy}
+                className="max-md:w-full px-6 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-semibold disabled:opacity-60"
               >
-                Continuar como convidado
+                {authBusy ? 'Iniciando...' : 'Continuar como convidado'}
               </button>
               {guestSession && (
                 <div className="pt-2 flex items-center justify-between text-xs text-stone-500">
                   <span>Sessão ativa: {guestSession.name}</span>
-                  <button type="button" onClick={logoutGuest} className="underline">
+                  <button
+                    type="button"
+                    onClick={() => void logoutGuest()}
+                    className="underline"
+                  >
                     Encerrar convidado
                   </button>
                 </div>
@@ -500,22 +552,24 @@ export function AuthPage() {
           <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
-                <span>Perfil ativo: {effectiveRole}</span>
+                <span>
+                  {showManagementSections ? `Perfil ativo: ${effectiveRole}` : 'Conta de cliente'}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>{firebaseUser.email || firebaseUser.phoneNumber || firebaseUser.uid}</span>
+                <span>{firebaseUser?.email || firebaseUser?.phoneNumber || firebaseUser?.uid}</span>
               </div>
               <h2 className="font-display text-xl font-bold">
                 {profile?.displayName || 'Usuário autenticado'}
               </h2>
-              {activeStore && (
+              {showManagementSections && activeStore && (
                 <p className="text-xs text-stone-600 dark:text-stone-400">
                   Loja selecionada: <strong>{activeStore.name}</strong> (/r/{activeStore.slug})
                 </p>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {isMaster && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              {showManagementSections && isMaster && (
                 <Link
                   to="/master"
                   className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold"
@@ -532,6 +586,105 @@ export function AuthPage() {
                 <LogOut className="w-4 h-4" />
                 Sair
               </button>
+            </div>
+          </section>
+
+          {/* Mode Switcher — ONLY visible to users who have verified management/courier roles */}
+          {hasAnyManagementRole && (
+            <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-bold flex items-center gap-2">
+                  {viewMode === 'customer' ? (
+                    <>
+                      <ShoppingBag className="w-4 h-4 text-[#EA1D2C]" />
+                      Você está navegando no Modo cliente
+                    </>
+                  ) : (
+                    <>
+                      <Briefcase className="w-4 h-4 text-[#EA1D2C]" />
+                      Modo de gestão ativo
+                    </>
+                  )}
+                </p>
+                <p className="text-xs text-stone-500">
+                  {viewMode === 'customer'
+                    ? 'Todas as ferramentas de loja, cozinha e administração estão ocultas enquanto você faz pedidos.'
+                    : 'Você pode alternar para Modo cliente a qualquer momento para comprar como um cliente comum.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="auth-mode-customer-btn"
+                  onClick={() => setViewMode('customer')}
+                  className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold border transition-colors ${
+                    viewMode === 'customer'
+                      ? 'bg-[#EA1D2C] text-white border-[#EA1D2C]'
+                      : 'border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  Modo cliente
+                </button>
+                <button
+                  type="button"
+                  data-testid="auth-mode-staff-btn"
+                  onClick={() => setViewMode('staff')}
+                  className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold border transition-colors ${
+                    viewMode === 'staff'
+                      ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
+                      : 'border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  {activeStore ? `Painel da ${activeStore.name}` : isMaster ? 'Painel Master' : 'Área operacional'}
+                </button>
+                {showManagementSections && isApprovedCourier && (
+                  <Link
+                    to="/entregador"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold"
+                  >
+                    <Bike className="w-4 h-4 text-[#EA1D2C]" />
+                    Entregador
+                  </Link>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Customer City & Quick Links */}
+          <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#EA1D2C] flex items-center justify-center shrink-0">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs text-stone-500">Cidade selecionada</p>
+                <p className="text-sm font-bold">
+                  {selectedCity.city} - {selectedCity.state}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectorOpen(true)}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold hover:border-[#EA1D2C]"
+              >
+                Trocar cidade
+              </button>
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-bold"
+              >
+                <Compass className="w-4 h-4" />
+                Explorar lojas
+              </Link>
+              <Link
+                to="/carteira"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold"
+              >
+                <Ticket className="w-4 h-4 text-[#EA1D2C]" />
+                Meus cupons
+              </Link>
             </div>
           </section>
 
@@ -559,7 +712,7 @@ export function AuthPage() {
             </section>
           )}
 
-          {/* Pending Staff Invites */}
+          {/* Pending Staff Invites — appears ONLY when an actual pending invite matches the user's verified email/phone */}
           {pendingInvites.length > 0 && (
             <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 space-y-4">
               <h3 className="font-display text-lg font-bold">
@@ -590,172 +743,184 @@ export function AuthPage() {
             </section>
           )}
 
-          {/* Store Memberships + Create Store + Demo Seed */}
-          <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display text-lg font-bold">Seus estabelecimentos</h3>
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  Alterne entre lojas onde você é proprietário ou funcionário autorizado.
+          {/* Store Memberships + Create Store — strictly hidden from pure customers & Modo cliente */}
+          {showManagementSections && (hasStoreAccess || isMaster || memberships.length > 0) && (
+            <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-lg font-bold">Seus estabelecimentos</h3>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    Alterne entre lojas onde você é proprietário ou funcionário autorizado.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isMaster && isDemoToolsEnabled() && (
+                    <button
+                      type="button"
+                      onClick={handleSeedDemo}
+                      disabled={seeding}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+                    >
+                      <Sparkles className="w-4 h-4 text-[#EA1D2C]" />
+                      {seeding ? 'Gerando...' : 'Carregar dados de demonstração'}
+                    </button>
+                  )}
+                  {canCreateNewStore && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateStore((prev) => !prev)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-semibold"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Nova loja
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {seedFeedback && (
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  {seedFeedback}
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {isDemoToolsEnabled() && (
-                  <button
-                    type="button"
-                    onClick={handleSeedDemo}
-                    disabled={seeding}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
-                  >
-                    <Sparkles className="w-4 h-4 text-[#EA1D2C]" />
-                    {seeding ? 'Gerando...' : 'Carregar dados de demonstração'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowCreateStore((prev) => !prev)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-semibold"
+              )}
+
+              {showCreateStore && canCreateNewStore && (
+                <form
+                  onSubmit={handleCreateStore}
+                  className="p-5 rounded-2xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-700 space-y-4"
                 >
-                  <Plus className="w-4 h-4" />
-                  Nova loja
-                </button>
-              </div>
-            </div>
-
-            {seedFeedback && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                {seedFeedback}
-              </p>
-            )}
-
-            {showCreateStore && (
-              <form
-                onSubmit={handleCreateStore}
-                className="p-5 rounded-2xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-700 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold">Cadastrar novo estabelecimento</h4>
-                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                    Uma única mensalidade ({formatCentsBRL(DEFAULT_MENSALIDADE_CENTAVOS)}/mês), sem comissão por pedido · {DEFAULT_TRIAL_DAYS} dias grátis
-                  </span>
-                </div>
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Nome da loja</label>
-                    <input
-                      type="text"
-                      required
-                      value={storeName}
-                      onChange={(e) => {
-                        setStoreName(e.target.value);
-                        if (!storeSlug) setStoreSlug(slugifyStoreName(e.target.value));
-                      }}
-                      placeholder="Ex: Cantina do Chef"
-                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
-                    />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold">Cadastrar novo estabelecimento</h4>
+                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                      Uma única mensalidade ({formatCentsBRL(DEFAULT_MENSALIDADE_CENTAVOS)}/mês), sem comissão por pedido · {DEFAULT_TRIAL_DAYS} dias grátis
+                    </span>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Slug do link (/r/slug)</label>
-                    <input
-                      type="text"
-                      required
-                      value={storeSlug}
-                      onChange={(e) => setStoreSlug(slugifyStoreName(e.target.value))}
-                      placeholder="cantina-do-chef"
-                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm font-mono"
-                    />
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Nome da loja</label>
+                      <input
+                        type="text"
+                        required
+                        value={storeName}
+                        onChange={(e) => {
+                          setStoreName(e.target.value);
+                          if (!storeSlug) setStoreSlug(slugifyStoreName(e.target.value));
+                        }}
+                        placeholder="Ex: Cantina do Chef"
+                        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Slug do link (/r/slug)</label>
+                      <input
+                        type="text"
+                        required
+                        value={storeSlug}
+                        onChange={(e) => setStoreSlug(slugifyStoreName(e.target.value))}
+                        placeholder="cantina-do-chef"
+                        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Categoria</label>
+                      <select
+                        value={storeCategory}
+                        onChange={(e) => setStoreCategory(e.target.value)}
+                        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
+                      >
+                        <option value="Hambúrgueres">Hambúrgueres</option>
+                        <option value="Pizzas">Pizzas</option>
+                        <option value="Japonesa">Japonesa</option>
+                        <option value="Brasileira">Brasileira</option>
+                        <option value="Sobremesas">Sobremesas</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">WhatsApp da loja</label>
+                      <input
+                        type="tel"
+                        required
+                        value={storeWhatsapp}
+                        onChange={(e) => setStoreWhatsapp(formatPhoneBR(e.target.value))}
+                        placeholder="(11) 99999-9999"
+                        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <CityPickerField
+                        label="Cidade sede da loja (IBGE)"
+                        valueCityId={storeCityId}
+                        required
+                        onSelect={(c) => {
+                          setStoreCityId(c.cityId);
+                          setStoreCityName(c.city);
+                          setStoreStateUf(c.state);
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Categoria</label>
-                    <select
-                      value={storeCategory}
-                      onChange={(e) => setStoreCategory(e.target.value)}
-                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
+                  {createMessage && (
+                    <p className="text-xs text-red-600 dark:text-red-400">{createMessage}</p>
+                  )}
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={authBusy}
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-semibold"
                     >
-                      <option value="Hambúrgueres">Hambúrgueres</option>
-                      <option value="Pizzas">Pizzas</option>
-                      <option value="Japonesa">Japonesa</option>
-                      <option value="Brasileira">Brasileira</option>
-                      <option value="Sobremesas">Sobremesas</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">WhatsApp da loja</label>
-                    <input
-                      type="tel"
-                      required
-                      value={storeWhatsapp}
-                      onChange={(e) => setStoreWhatsapp(formatPhoneBR(e.target.value))}
-                      placeholder="(11) 99999-9999"
-                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm"
-                    />
-                  </div>
-                </div>
-                {createMessage && (
-                  <p className="text-xs text-red-600 dark:text-red-400">{createMessage}</p>
-                )}
-                <div className="flex items-center gap-3">
-                  <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-semibold"
-                  >
-                    {authBusy ? 'Criando...' : 'Criar loja e abrir painel'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateStore(false)}
-                    className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-stone-600 dark:text-stone-400"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {memberships.length === 0 ? (
-              <p className="text-sm text-stone-500 dark:text-stone-400">
-                Você ainda não está vinculado a nenhuma loja. Crie uma nova loja ou carregue os dados de demonstração acima.
-              </p>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-3">
-                {memberships.map((m) => {
-                  const selected = activeStore?.id === m.storeId;
-                  return (
-                    <div
-                      key={m.storeId}
-                      className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
-                        selected
-                          ? 'border-[#EA1D2C] bg-red-50/40 dark:bg-red-950/20'
-                          : 'border-stone-200 dark:border-stone-800'
-                      }`}
+                      {authBusy ? 'Criando...' : 'Criar loja e abrir painel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateStore(false)}
+                      className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-stone-600 dark:text-stone-400"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <StoreIcon className="w-4 h-4 text-[#EA1D2C] shrink-0" />
-                          <p className="text-sm font-bold truncate">{m.storeName}</p>
-                        </div>
-                        <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                          {m.role} · /r/{m.storeSlug}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => switchActiveStore(m.storeId)}
-                        className={`px-3.5 py-2 min-h-[40px] max-md:min-h-[44px] rounded-xl text-xs font-semibold shrink-0 ${
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {memberships.length > 0 && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {memberships.map((m) => {
+                    const selected = activeStore?.id === m.storeId;
+                    return (
+                      <div
+                        key={m.storeId}
+                        className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
                           selected
-                            ? 'bg-[#EA1D2C] text-white'
-                            : 'border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                            ? 'border-[#EA1D2C] bg-red-50/40 dark:bg-red-950/20'
+                            : 'border-stone-200 dark:border-stone-800'
                         }`}
                       >
-                        {selected ? 'Ativa' : 'Selecionar'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <StoreIcon className="w-4 h-4 text-[#EA1D2C] shrink-0" />
+                            <p className="text-sm font-bold truncate">{m.storeName}</p>
+                          </div>
+                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                            {m.role} · /r/{m.storeSlug}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => switchActiveStore(m.storeId)}
+                          className={`px-3.5 py-2 min-h-[40px] max-md:min-h-[44px] rounded-xl text-xs font-semibold shrink-0 ${
+                            selected
+                              ? 'bg-[#EA1D2C] text-white'
+                              : 'border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                          }`}
+                        >
+                          {selected ? 'Ativa' : 'Selecionar'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Customer Push & Sound Preferences */}
           <NotificationSettingsPanel scope="cliente" />

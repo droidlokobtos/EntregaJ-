@@ -9,6 +9,14 @@
       ]
     },
     {
+      "collectionGroup": "stores",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "servedCityIds", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
       "collectionGroup": "staffInvites",
       "queryScope": "COLLECTION",
       "fields": [
@@ -231,6 +239,14 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "source", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cityInterestLeads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "cityId", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     }

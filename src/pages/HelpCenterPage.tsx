@@ -105,7 +105,9 @@ const FAQ_ITEMS: FaqItem[] = [
   },
 ];
 
-const PROFILE_TABS: { id: HelpProfile; label: string }[] = [
+import { useAuth } from '../contexts/AuthContext';
+
+const ALL_PROFILE_TABS: { id: HelpProfile; label: string }[] = [
   { id: 'cliente', label: 'Cliente' },
   { id: 'loja', label: 'Lojista & Cozinha' },
   { id: 'entregador', label: 'Entregador' },
@@ -113,6 +115,7 @@ const PROFILE_TABS: { id: HelpProfile; label: string }[] = [
 ];
 
 export function HelpCenterPage() {
+  const { isMaster, hasStoreAccess, isApprovedCourier, viewMode } = useAuth();
   const [activeProfile, setActiveProfile] = useState<HelpProfile>('cliente');
   const [search, setSearch] = useState('');
   const [openIdx, setOpenIdx] = useState<number | null>(0);
@@ -122,9 +125,31 @@ export function HelpCenterPage() {
     void getPlatformGlobalConfig().then(setGlobalCfg);
   }, []);
 
+  const allowedProfiles = useMemo<HelpProfile[]>(() => {
+    const list: HelpProfile[] = ['cliente'];
+    if (viewMode === 'staff') {
+      if (hasStoreAccess || isMaster) list.push('loja');
+      if (isApprovedCourier || isMaster) list.push('entregador');
+      if (isMaster) list.push('master');
+    }
+    return list;
+  }, [viewMode, hasStoreAccess, isApprovedCourier, isMaster]);
+
+  const visibleTabs = useMemo(
+    () => ALL_PROFILE_TABS.filter((t) => allowedProfiles.includes(t.id)),
+    [allowedProfiles]
+  );
+
+  useEffect(() => {
+    if (!allowedProfiles.includes(activeProfile)) {
+      setActiveProfile('cliente');
+    }
+  }, [allowedProfiles, activeProfile]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return FAQ_ITEMS.filter((item) => {
+      if (!allowedProfiles.includes(item.profile)) return false;
       if (!q && item.profile !== activeProfile) return false;
       if (!q) return true;
       return (
@@ -132,7 +157,7 @@ export function HelpCenterPage() {
         item.answer.toLowerCase().includes(q)
       );
     });
-  }, [activeProfile, search]);
+  }, [allowedProfiles, activeProfile, search]);
 
   const masterPhone = (globalCfg?.platformWhatsapp || '5511999990000').replace(/\D/g, '');
   const waSupportUrl = `https://wa.me/${masterPhone}?text=${encodeURIComponent(
@@ -152,7 +177,7 @@ export function HelpCenterPage() {
               Dúvidas frequentes e suporte rápido
             </h1>
             <p className="text-sm text-stone-600 dark:text-stone-400">
-              Encontre respostas diretas por perfil ou fale com o suporte oficial no WhatsApp.
+              Encontre respostas diretas sobre seus pedidos ou fale com o suporte oficial no WhatsApp.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -175,15 +200,15 @@ export function HelpCenterPage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Busque por Pix, notificações, iPhone, fila de entregas, assinatura..."
+            placeholder="Busque por Pix, entrega, acompanhamento, código de confirmação..."
             aria-label="Buscar na Central de Ajuda"
             className="w-full pl-10 pr-4 py-3 min-h-[44px] rounded-2xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 text-sm"
           />
         </div>
 
-        {!search.trim() && (
+        {!search.trim() && visibleTabs.length > 1 && (
           <div className="flex flex-wrap max-md:flex-nowrap max-md:overflow-x-auto max-md:no-scrollbar gap-2" role="tablist" aria-label="Perfil de ajuda">
-            {PROFILE_TABS.map((tab) => (
+            {visibleTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"

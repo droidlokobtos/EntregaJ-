@@ -325,6 +325,46 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expected: 'PERMISSION_DENIED',
     description: 'Storage rules reject non-image MIME types, files >2MB (>5MB theme), and cross-tenant uploads.',
   },
+  {
+    id: 40,
+    name: 'Pure Customer Reads Financial Ledger, Cash Register or Platform Invoices',
+    collectionPath: 'financialEntries/fe_1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+    description: 'Pure customer cannot read/write financialEntries, cashRegisters, stores/{id}/staff, or platformInvoices.',
+  },
+  {
+    id: 41,
+    name: 'Pure Customer Self-Promotes to Admin or Store Staff Without Invite',
+    collectionPath: 'stores/store_a/staff/cust_1',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    description: 'Pure customer cannot write /admins/{uid}, /stores/{id}/staff/{uid} without valid invite, or elevate users/{uid}.role.',
+  },
+  {
+    id: 42,
+    name: 'Limited Attendant Creates Manual Financial Entry or Coupon or Menu Product',
+    collectionPath: 'financialEntries/fe_manual_hack',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    description: 'Staff with only viewOrders + updateOrderStatus cannot create manual financial entries, coupons, or products.',
+  },
+  {
+    id: 43,
+    name: 'Staff of Store A Accesses Store B Resources',
+    collectionPath: 'stores/store_b/products/p_cross',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    description: 'Active staff of Store A is strictly denied access to Store B orders, staff, products, and financial records.',
+  },
+  {
+    id: 44,
+    name: 'City Waitlist Lead Without LGPD Consent or Non-Master Read',
+    collectionPath: 'cityInterestLeads/lead_1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+    description: 'cityInterestLeads requires lgpdConsent=true on create and restricts get/list/delete exclusively to Master.',
+  },
 ];
 
 export interface ConcurrencyInvariantResult {

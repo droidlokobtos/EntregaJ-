@@ -37,6 +37,7 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 | `/supportTickets/{id}` | — | C (`aberto`), R (próprio) | C, R (próprio) | C, R (próprio) | C, R (próprio) | C, R (próprio/loja) | C, R (próprio) | R, C, U, D |
 | `/auditLogs/{logId}` | — | — | — | C (loja) | R, C (loja) | R, C (loja) | — | R, C (imutável) |
 | `/supportAccessLogs/{id}` | — | — | — | — | — | R (loja) | — | R, C (imutável) |
+| `/cityInterestLeads/{leadId}` | C (`lgpdConsent == true`) | C (`lgpdConsent == true`) | C | C | C | C | C | R, C, D |
 | `/clientErrors/{errorId}` | — | C (próprio `uid`) | C (próprio) | C (próprio) | C (próprio) | C (próprio) | C (próprio) | R (`get`/`list`), C (imutável) |
 | `/rateLimits/{limitId}` | — | — | — | — | — | — | — | — (Server/Admin SDK apenas) |
 
@@ -65,6 +66,8 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 5. **Logs Imutáveis**: `auditLogs`, `dispatchLogs`, `supportAccessLogs` e `clientErrors` proíbem `update` e `delete` por clientes.
 6. **Tokens FCM e Preferências Isoladas**: `users/{uid}/fcmTokens` e `users/{uid}/notificationPrefs` só podem ser lidos/gravados pelo próprio usuário ou Master; logout remove o token do dispositivo atual.
 7. **Rate Limit de Servidor**: `/rateLimits` bloqueia qualquer leitura/escrita cliente (uso exclusivo das Cloud Functions via Admin SDK).
+8. **Regra 1 — Isolamento por Cidade (IBGE)**: O marketplace, busca, banners e carteira filtram lojas diretamente na consulta Firestore (`where('status', '==', 'active')` + `where('servedCityIds', 'array-contains', cityId)`). Lojas sem cidade estruturada (`cityId`/`servedCityIds`) não aparecem no marketplace; checkout e `createOrder` (cliente e Cloud Function) rejeitam entregas fora de `servedCityIds`. Leads de interesse (`/cityInterestLeads`) exigem `lgpdConsent == true` e são legíveis exclusivamente pelo Master.
+9. **Regra 2 — Isolamento Estrito do Perfil Cliente**: Papéis vêm exclusivamente de documentos verificados no servidor (`/admins/{uid}`, `/stores/{id}.ownerId`, `/stores/{id}/staff/{uid}` ativo, `/couriers/{uid}` aprovado), nunca de `users/{uid}.role`. Listeners em tempo real revogam acesso imediatamente após remoção/bloqueio. Lançamentos financeiros manuais (`source == 'manual'`) exigem `manageExpenses`; funcionários limitados e clientes puros são bloqueados tanto nas rotas/chunks (`restricted-*` fora do precache PWA) quanto nas Security Rules.
 
 ---
 
@@ -89,6 +92,9 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 17. Cliente, Cozinha (sem `confirmPayments`) ou Entregador marcando Pix manual como `pago`.
 18. Lojista marcando própria fatura em `platformInvoices` como `paga`.
 19. Usuário falsificando `uid` de terceiros ao registrar `clientErrors` ou tentando ler/escrever em `rateLimits`.
+20. Cliente puro tentando ler/escrever `financialEntries`, `cashRegisters`, `stores/{id}/staff`, `platformInvoices`, ou se auto-promover em `/admins/{uid}` ou `/stores/{id}/staff/{uid}` sem convite válido.
+21. Atendente limitado (sem `viewFinancial`/`manageExpenses`/`manageCoupons`/`editMenu`) tentando ler/gravar lançamentos manuais financeiros, cupons ou cardápio, ou acessar dados de outra loja (Loja B).
+22. Criação de `cityInterestLeads` sem `lgpdConsent == true` ou leitura da lista de leads por não-Master.
 
 ---
 

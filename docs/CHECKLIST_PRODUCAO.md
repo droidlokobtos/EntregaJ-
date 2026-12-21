@@ -8,8 +8,10 @@ Marque cada item abaixo **antes** de divulgar a plataforma para lojas e clientes
 - [ ] Revisar `firestore.rules` e `storage.rules` publicadas no projeto de produção.
 - [ ] Rodar `npm run verify` com 100% de aprovação (TypeScript, ESLint de Regras, Testes Unitários e Build).
 - [ ] Restringir chave da API do **Google Maps** no Google Cloud apenas aos domínios de produção e às APIs necessárias (`Maps JavaScript`, `Places`, `Geocoding`).
+- [ ] Ativar o provedor **Anônimo** em **Firebase Console → Authentication → Sign-in method** (obrigatório para o checkout de convidado com UID real e limite de 3 pedidos não confirmados/hora por telefone e dispositivo).
 - [ ] Confirmar **Domínios autorizados** no Firebase Authentication (remover domínios temporários/de teste não usados).
 - [ ] Confirmar que `VITE_ENABLE_DEMO_TOOLS` **não** está definida em produção (botões de seed e simulação ocultos).
+- [ ] Confirmar que os chunks administrativos (`dist/assets/restricted-*.js`) não estão listados no precache do `dist/sw.js` e que o manifest do cliente não expõe atalhos para `/painel` ou `/entregador`.
 - [ ] Confirmar que não existe nenhum resquício de gateway ou pagamento online (somente `PIX_MANUAL`, `DINHEIRO` e `CARTAO_NA_ENTREGA`).
 - [ ] *(Opcional)* Se optar por ativar **Firebase App Check**: cadastrar reCAPTCHA v3 no Console, definir `VITE_RECAPTCHA_V3_SITE_KEY` e `ENFORCE_APP_CHECK=true`, validar métricas por 24–48h antes de aplicar Enforcement.
 
@@ -17,6 +19,8 @@ Marque cada item abaixo **antes** de divulgar a plataforma para lojas e clientes
 
 ## 2. Dados & Limpeza
 - [ ] Limpar todos os dados de demonstração (lojas de teste, pedidos fictícios, entregadores de teste, cupons demo).
+- [ ] Implantar `firestore.indexes.json` (`firebase deploy --only firestore:indexes`) garantindo o índice `stores (status + servedCityIds)` e `cityInterestLeads (cityId + createdAt)`.
+- [ ] Garantir em `/master` que nenhuma loja ativa está sem cidade IBGE cadastrada (`cityId` / `servedCityIds`) e que `activeCityIds` lista apenas as cidades liberadas para operação.
 - [ ] Configurar conta **Master** definitiva em `/admins/{uid}` e revisar equipe Master (`administrador`, `financeiro`, `suporte`).
 - [ ] Configurar **Chave Pix da Plataforma**, **WhatsApp de Suporte**, **Mensalidade Única (`mensalidadeCentavos`)**, período padrão de teste (30 dias) e **Régua de Inadimplência** em `/master`.
 

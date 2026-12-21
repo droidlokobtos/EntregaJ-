@@ -12,6 +12,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { PageRouteSkeleton } from './components/ui/FeedbackStates';
 import { AuthProvider } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
+import { CityProvider } from './contexts/CityContext';
 import { useMobileInputScroll } from './hooks/useMobileInputScroll';
 
 const MarketplacePage = lazy(() =>
@@ -73,90 +74,99 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <CartProvider>
-          <BrowserRouter>
-            {mapsQuotaExceeded && (
-              <div
-                role="alert"
-                className="bg-amber-50 dark:bg-amber-950/80 border-b border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-2 max-w-7xl mx-auto">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    A cota gratuita de demonstração do Google Maps foi atingida neste momento. Para continuar usando mapas e busca de endereços sem interrupções,{' '}
-                    <a
-                      href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold underline"
-                    >
-                      configure sua própria chave do Google Cloud
-                    </a>
-                    .
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMapsQuotaExceeded(false)}
-                  aria-label="Fechar aviso"
-                  className="p-1 rounded-lg hover:bg-amber-200/50 dark:hover:bg-amber-900/50 shrink-0"
+        <CityProvider>
+          <CartProvider>
+            <BrowserRouter>
+              {mapsQuotaExceeded && (
+                <div
+                  role="alert"
+                  className="bg-amber-50 dark:bg-amber-950/80 border-b border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
                 >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+                  <div className="flex items-center gap-2 max-w-7xl mx-auto">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      A cota gratuita de demonstração do Google Maps foi atingida neste momento. Para continuar usando mapas e busca de endereços sem interrupções,{' '}
+                      <a
+                        href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold underline"
+                      >
+                        configure sua própria chave do Google Cloud
+                      </a>
+                      .
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMapsQuotaExceeded(false)}
+                    aria-label="Fechar aviso"
+                    className="p-1 rounded-lg hover:bg-amber-200/50 dark:hover:bg-amber-900/50 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
-            <LayoutShell>
-              <Suspense fallback={<PageRouteSkeleton />}>
-                <Routes>
-                  <Route path="/" element={<MarketplacePage />} />
-                  <Route path="/r/:slug" element={<StorePublicPage />} />
-                  <Route path="/checkout" element={<CheckoutPage />} />
-                  <Route path="/pedido/:id" element={<OrderTrackingPage />} />
-                  <Route path="/entrar" element={<AuthPage />} />
-                  <Route path="/carteira" element={<CustomerWalletPage />} />
-                  <Route path="/privacidade" element={<PrivacyPage />} />
-                  <Route path="/ajuda" element={<HelpCenterPage />} />
-                  <Route path="/entregador" element={<CourierPage />} />
-                  <Route path="/entregador/cadastro" element={<CourierRegisterPage />} />
-                  <Route
-                    path="/painel/*"
-                    element={
-                      <ProtectedRoute requireAuth requireStoreAccess>
-                        <StorePanelPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/cozinha"
-                    element={
-                      <ProtectedRoute requireAuth requireStorePermission="viewOrders">
-                        <KitchenPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/master"
-                    element={
-                      <ProtectedRoute requireAuth requireMaster>
-                        <MasterPanelPage initialTab="overview" />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/master/financeiro"
-                    element={
-                      <ProtectedRoute requireAuth requireMaster>
-                        <MasterPanelPage initialTab="finance" />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </Suspense>
-            </LayoutShell>
-          </BrowserRouter>
-        </CartProvider>
+              <LayoutShell>
+                <Suspense fallback={<PageRouteSkeleton />}>
+                  <Routes>
+                    <Route path="/" element={<MarketplacePage />} />
+                    <Route path="/r/:slug" element={<StorePublicPage />} />
+                    <Route path="/checkout" element={<CheckoutPage />} />
+                    <Route path="/pedido/:id" element={<OrderTrackingPage />} />
+                    <Route path="/entrar" element={<AuthPage />} />
+                    <Route path="/carteira" element={<CustomerWalletPage />} />
+                    <Route path="/privacidade" element={<PrivacyPage />} />
+                    <Route path="/ajuda" element={<HelpCenterPage />} />
+                    <Route
+                      path="/entregador"
+                      element={
+                        <ProtectedRoute requireAuth requireCourier>
+                          <CourierPage />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route path="/entregador/cadastro" element={<CourierRegisterPage />} />
+                    <Route
+                      path="/painel/*"
+                      element={
+                        <ProtectedRoute requireAuth requireStoreAccess>
+                          <StorePanelPage />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/cozinha"
+                      element={
+                        <ProtectedRoute requireAuth requireStorePermission="viewOrders">
+                          <KitchenPage />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/master"
+                      element={
+                        <ProtectedRoute requireAuth requireMaster>
+                          <MasterPanelPage initialTab="overview" />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/master/financeiro"
+                      element={
+                        <ProtectedRoute requireAuth requireMaster>
+                          <MasterPanelPage initialTab="finance" />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </Suspense>
+              </LayoutShell>
+            </BrowserRouter>
+          </CartProvider>
+        </CityProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

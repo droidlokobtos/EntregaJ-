@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { getAuth, signInAnonymously, User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -28,6 +28,38 @@ if (typeof window !== 'undefined' && isAppCheckConfigured()) {
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+let anonymousSignInPromise: Promise<User> | null = null;
+
+/**
+ * Guarantees a real Firebase Auth UID for guest customers using Firebase Anonymous Auth.
+ * If a user (permanent or anonymous) is already signed in, returns that user immediately.
+ */
+export async function ensureAuthenticatedCustomer(): Promise<User> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  if (!anonymousSignInPromise) {
+    anonymousSignInPromise = signInAnonymously(auth)
+      .then((cred) => cred.user)
+      .catch((err: unknown) => {
+        const code = (err as { code?: string } | null)?.code || '';
+        if (
+          code === 'auth/operation-not-allowed' ||
+          code === 'auth/admin-restricted-operation'
+        ) {
+          throw new Error(
+            'O checkout como convidado requer o provedor "Anônimo" ativado no Firebase Console (Authentication → Sign-in method → Anônimo). Você também pode entrar com Google ou Telefone.'
+          );
+        }
+        throw err;
+      })
+      .finally(() => {
+        anonymousSignInPromise = null;
+      });
+  }
+  return anonymousSignInPromise;
+}
 
 export enum OperationType {
   CREATE = 'create',

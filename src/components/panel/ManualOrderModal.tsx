@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { Plus, Trash2, X } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { db } from '../../lib/firebase';
 import { createOrder, CreateOrderItemInput, generateIdempotencyKey } from '../../lib/orderService';
+import {
+  buildPermissionDiagnostic,
+  extractPermissionDiagnostic,
+  isPermissionDeniedError,
+  PermissionErrorDiagnostic,
+} from '../../lib/permissionDiagnostics';
 import { formatCurrencyBRL, formatPhoneBR, isValidPhoneBR } from '../../lib/validators';
 import { DeliveryType, PaymentMethod, Product, Store } from '../../types/domain';
+import { TechnicalErrorDetails } from '../TechnicalErrorDetails';
 
 interface ManualOrderModalProps {
   store: Store;
@@ -21,6 +29,7 @@ interface DraftLine {
 }
 
 export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModalProps) {
+  const { effectiveRole, isMaster } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
 
@@ -39,6 +48,7 @@ export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModal
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorDiagnostic, setErrorDiagnostic] = useState<PermissionErrorDiagnostic | null>(null);
 
   useEffect(() => {
     getDocs(
@@ -93,6 +103,7 @@ export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModal
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setErrorDiagnostic(null);
 
     if (customerName.trim().length < 2) {
       setErrorMsg('Informe o nome do cliente.');
@@ -142,7 +153,8 @@ export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModal
                 ...(complement.trim() ? { complement: complement.trim() } : {}),
                 neighborhood: neighborhood.trim(),
                 city: store.city || 'São Paulo',
-                state: 'SP',
+                state: store.state || 'SP',
+                ...(store.cityId ? { cityId: store.cityId } : {}),
               },
             }
           : {}),
@@ -150,12 +162,25 @@ export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModal
         ...(paymentMethod === 'DINHEIRO' && changeFor ? { changeFor: Number(changeFor) } : {}),
         ...(orderNotes.trim() ? { notes: orderNotes.trim() } : {}),
         source: 'manual',
+        actorRole: effectiveRole,
         items: itemInputs,
       });
 
       onCreated(res.orderId);
       onClose();
     } catch (err) {
+      const diag =
+        extractPermissionDiagnostic(err) ||
+        (isPermissionDeniedError(err)
+          ? buildPermissionDiagnostic({
+              step: 'manual_order_submit',
+              operation: 'transaction',
+              path: `orders/*`,
+              role: effectiveRole,
+              error: err,
+            })
+          : null);
+      setErrorDiagnostic(diag);
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao registrar pedido manual.');
     } finally {
       setSubmitting(false);
@@ -434,7 +459,14 @@ export function ManualOrderModal({ store, onClose, onCreated }: ManualOrderModal
           </div>
 
           {errorMsg && (
-            <p className="text-xs font-semibold text-red-600 dark:text-red-400">{errorMsg}</p>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-red-600 dark:text-red-400">{errorMsg}</p>
+              <TechnicalErrorDetails
+                diagnostic={errorDiagnostic}
+                role={effectiveRole}
+                isMaster={isMaster}
+              />
+            </div>
           )}
 
           <div className="pt-3 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-4">

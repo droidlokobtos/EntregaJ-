@@ -10,6 +10,9 @@
         "photoURL": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["MASTER", "DONO", "GERENTE", "ATENDENTE", "COZINHA", "ENTREGADOR", "CLIENTE"] },
         "activeStoreId": { "type": "string", "maxLength": 128 },
+        "preferredCityId": { "type": "string", "maxLength": 16 },
+        "preferredCity": { "type": "string", "maxLength": 80 },
+        "preferredState": { "type": "string", "maxLength": 4 },
         "lgpdConsentAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -45,6 +48,7 @@
         "neighborhood": { "type": "string", "minLength": 1, "maxLength": 80 },
         "city": { "type": "string", "minLength": 1, "maxLength": 80 },
         "state": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "cityId": { "type": "string", "maxLength": 16 },
         "reference": { "type": "string", "maxLength": 140 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
@@ -108,6 +112,9 @@
         "rating": { "type": "number" },
         "reviewCount": { "type": "number" },
         "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 4 },
+        "cityId": { "type": "string", "maxLength": 16 },
+        "servedCityIds": { "type": "array", "items": { "type": "string", "maxLength": 16 } },
         "address": { "type": "string", "maxLength": 200 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
@@ -252,6 +259,7 @@
         "storeWhatsapp": { "type": "string", "minLength": 10, "maxLength": 20 },
         "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "customerDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhoneHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "status": { "type": "string", "enum": ["RECEBIDO", "CONFIRMADO", "EM_PREPARO", "PRONTO", "SAIU_PARA_ENTREGA", "ENTREGUE", "RETIRADO", "CANCELADO"] },
         "statusHistory": { "type": "array" },
         "items": { "type": "array" },
@@ -778,6 +786,38 @@
         "windowStart": { "type": "number" }
       },
       "required": ["count", "windowStart"]
+    },
+    "OrderRateLimit": {
+      "title": "OrderRateLimit",
+      "description": "Server-enforced rolling 1-hour limit of unconfirmed web orders per authenticated UID/device and SHA-256 hashed phone (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["device", "phone"] },
+        "windowStart": { "type": "string", "format": "date-time" },
+        "unconfirmedCount": { "type": "integer" },
+        "lastOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastReleasedOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "scope", "windowStart", "unconfirmedCount", "lastOrderId", "updatedAt"]
+    },
+    "CityInterestLead": {
+      "title": "CityInterestLead",
+      "description": "Waitlist lead submitted by customers in cities where EntregaJá has not launched yet (requires explicit LGPD consent).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cityId": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "contact": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "lgpdConsent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cityId", "city", "state", "name", "contact", "lgpdConsent", "createdAt"]
     }
   },
   "firestore": {
@@ -844,6 +884,10 @@
     "/couponRateLimits/{limitId}": {
       "schema": { "$ref": "#/entities/CouponRateLimit" },
       "description": "Rate-limit state for invalid coupon attempts."
+    },
+    "/orderRateLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/OrderRateLimit" },
+      "description": "Hourly unconfirmed web-order rate limit per UID/device and SHA-256 phone hash."
     },
     "/financialEntries/{entryId}": {
       "schema": { "$ref": "#/entities/FinancialEntry" },
@@ -932,6 +976,10 @@
     "/rateLimits/{limitId}": {
       "schema": { "$ref": "#/entities/RateLimit" },
       "description": "Server-only Cloud Functions rate limit counters (client read/write denied)."
+    },
+    "/cityInterestLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/CityInterestLead" },
+      "description": "Waitlist leads for unreleased cities with mandatory LGPD consent; readable only by Master."
     }
   }
 }

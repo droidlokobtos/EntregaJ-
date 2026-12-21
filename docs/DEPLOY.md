@@ -22,6 +22,7 @@ Este guia foi escrito para que você consiga colocar o **EntregaJá** no ar do z
 ### 2.1 Authentication
 - Menu **Criação → Authentication → Começar**.
 - Na aba **Sign-in method**, ative:
+  - **Anônimo (OBRIGATÓRIO para checkout de convidado):** clique em **Adicionar novo provedor → Anônimo → Ativar → Salvar**. Todo cliente convidado recebe um `uid` real do Firebase Auth sem mudar a experiência do checkout, eliminando criação de pedidos sem autenticação e permitindo o controle anti-abuso no servidor (limite de **3 pedidos não confirmados por hora** por telefone e por dispositivo em `/orderRateLimits`, com liberação apenas quando a loja confirma o pedido).
   - **Google** (defina e-mail de suporte do projeto).
   - **E-mail/senha** (ative também verificação de e-mail para contas novas).
   - **Telefone** (para login rápido de clientes e entregadores via SMS).

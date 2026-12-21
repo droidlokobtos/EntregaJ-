@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:unit": "npx tsx src/lib/moneyAndCoupons.test.ts && npx tsx src/lib/fase6.test.ts && npx tsx src/lib/fase7.test.ts",
+    "test:unit": "npx tsx src/lib/moneyAndCoupons.test.ts && npx tsx src/lib/fase6.test.ts && npx tsx src/lib/fase7.test.ts && npx tsx tests/unit/access-rules.unit.test.ts && npx tsx tests/unit/order-rules-contract.test.ts",
     "test:concurrency": "npx tsx src/lib/dispatchConcurrency.test.ts",
     "test:rules": "npx eslint DRAFT_firestore.rules firestore.rules",
     "test:emulator": "firebase emulators:exec --project modular-bongo-7m2sj --only firestore,storage \"npx tsx tests/rules/emulator.rules.test.ts\"",

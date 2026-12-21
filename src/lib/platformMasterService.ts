@@ -26,6 +26,12 @@ import {
 import { normalizePaymentMethod, normalizePaymentStatus } from './pixPaymentService';
 import { sanitizeText } from './validators';
 import {
+  buildServedCityIds,
+  inferStoreCityFromLegacy,
+  isStoreMissingCity,
+} from './cities';
+import {
+  CityInterestLead,
   MasterAdminMember,
   MasterAdminPermissions,
   MasterAdminRole,
@@ -694,3 +700,96 @@ export async function migrateLegacyOrdersPaymentMethods(
 
   return migrated;
 }
+
+// =========================================================================
+// CITY WAITLIST / INTEREST LEADS & LEGACY STORE CITY MIGRATION
+// =========================================================================
+
+export async function submitCityInterestLead(params: {
+  cityId: string;
+  city: string;
+  state: string;
+  name: string;
+  contact: string;
+  lgpdConsent: boolean;
+  uid?: string;
+}): Promise<CityInterestLead> {
+  if (!params.lgpdConsent) {
+    throw new Error('É necessário marcar o consentimento LGPD para enviar seu interesse.');
+  }
+  const cleanName = sanitizeText(params.name, 100);
+  const cleanContact = sanitizeText(params.contact, 120);
+  if (cleanName.length < 2) {
+    throw new Error('Informe seu nome (mínimo 2 caracteres).');
+  }
+  if (cleanContact.length < 5) {
+    throw new Error('Informe um e-mail ou WhatsApp válido.');
+  }
+
+  const ref = doc(collection(db, 'cityInterestLeads'));
+  const lead: CityInterestLead = {
+    id: ref.id,
+    cityId: params.cityId.trim(),
+    city: sanitizeText(params.city, 80),
+    state: params.state.trim().toUpperCase().slice(0, 2),
+    name: cleanName,
+    contact: cleanContact,
+    lgpdConsent: true,
+    ...(params.uid ? { uid: params.uid } : {}),
+  };
+
+  await setDoc(ref, {
+    ...lead,
+    createdAt: serverTimestamp(),
+  });
+  return lead;
+}
+
+export async function listCityInterestLeads(maxItems = 200): Promise<CityInterestLead[]> {
+  const snap = await getDocs(
+    query(collection(db, 'cityInterestLeads'), orderBy('createdAt', 'desc'), limit(maxItems))
+  );
+  return snap.docs.map((d) => d.data() as CityInterestLead);
+}
+
+export async function migrateStoresMissingCity(params: {
+  stores: Store[];
+  actorUid: string;
+  actorName: string;
+}): Promise<number> {
+  const candidates = params.stores.filter((s) => isStoreMissingCity(s));
+  if (candidates.length === 0) return 0;
+
+  let migrated = 0;
+  const batch = writeBatch(db);
+  for (const s of candidates) {
+    const inferred = inferStoreCityFromLegacy(s);
+    if (!inferred) continue;
+    batch.update(doc(db, 'stores', s.id), {
+      city: inferred.city,
+      state: inferred.state,
+      cityId: inferred.cityId,
+      servedCityIds: buildServedCityIds(inferred.cityId, s.servedCityIds),
+      updatedAt: serverTimestamp(),
+    });
+    migrated++;
+  }
+
+  if (migrated === 0) return 0;
+  await batch.commit();
+
+  const auditRef = doc(collection(db, 'auditLogs'));
+  await setDoc(auditRef, {
+    id: auditRef.id,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    action: 'LEGACY_STORES_CITY_MIGRATION',
+    targetCollection: 'stores',
+    targetId: 'batch_city_migration',
+    details: `${migrated} loja(s) migrada(s) automaticamente para cidade/UF/IBGE estruturados.`,
+    createdAt: serverTimestamp(),
+  });
+
+  return migrated;
+}
+

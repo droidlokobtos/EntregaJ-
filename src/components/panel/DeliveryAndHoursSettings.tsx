@@ -1,6 +1,23 @@
 import React, { useState } from 'react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { Check, Clock, MapPin, MessageCircle, Plus, RotateCcw, Trash2, Truck } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  MapPin,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Truck,
+} from 'lucide-react';
+import {
+  buildServedCityIds,
+  findCityById,
+  findCityByNameAndState,
+  inferStoreCityFromLegacy,
+  isStoreMissingCity,
+} from '../../lib/cities';
 import { DAY_LABELS_PT } from '../../lib/deliveryCalc';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { formatPhoneBR, isValidPhoneBR, sanitizeText } from '../../lib/validators';
@@ -14,6 +31,7 @@ import {
   VALIDATION_LIMITS,
 } from '../../types/domain';
 import { AddressMapPicker } from '../AddressMapPicker';
+import { CityPickerField, ServedCitiesEditor } from '../CitySelector';
 
 interface DeliveryAndHoursSettingsProps {
   store: Store;
@@ -36,6 +54,10 @@ export function DeliveryAndHoursSettings({
   store,
   onUpdated,
 }: DeliveryAndHoursSettingsProps) {
+  const initialCityObj =
+    (store.cityId ? findCityById(store.cityId) : undefined) ||
+    inferStoreCityFromLegacy(store);
+
   const [isOpen, setIsOpen] = useState<boolean>(store.isOpen);
   const [allowScheduled, setAllowScheduled] = useState<boolean>(
     Boolean(store.allowScheduledOrders ?? true)
@@ -53,9 +75,26 @@ export function DeliveryAndHoursSettings({
     String(store.estimatedTimeMax ?? 45)
   );
   const [storeAddress, setStoreAddress] = useState<string>(store.address || '');
-  const [storeCity, setStoreCity] = useState<string>(store.city || '');
-  const [storeLat, setStoreLat] = useState<number>(store.lat ?? -23.5535);
-  const [storeLng, setStoreLng] = useState<number>(store.lng ?? -46.6565);
+  const [storeCityId, setStoreCityId] = useState<string>(
+    store.cityId || initialCityObj?.cityId || ''
+  );
+  const [storeCity, setStoreCity] = useState<string>(
+    store.city || initialCityObj?.city || ''
+  );
+  const [storeState, setStoreState] = useState<string>(
+    store.state || initialCityObj?.state || ''
+  );
+  const [servedCityIds, setServedCityIds] = useState<string[]>(
+    store.servedCityIds && store.servedCityIds.length > 0
+      ? store.servedCityIds
+      : store.cityId
+        ? [store.cityId]
+        : initialCityObj
+          ? [initialCityObj.cityId]
+          : []
+  );
+  const [storeLat, setStoreLat] = useState<number>(store.lat ?? initialCityObj?.lat ?? -23.5535);
+  const [storeLng, setStoreLng] = useState<number>(store.lng ?? initialCityObj?.lng ?? -46.6565);
 
   const initialConfig: DeliveryConfig = store.deliveryConfig || {
     mode: 'radius',
@@ -85,10 +124,17 @@ export function DeliveryAndHoursSettings({
   const [savedNotice, setSavedNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const missingCityOnStore = isStoreMissingCity(store);
+
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSavedNotice('');
+
+    if (!storeCityId || !storeCity || !storeState) {
+      setErrorMsg('Selecione a cidade e o estado da loja na lista oficial (IBGE) para publicar no marketplace.');
+      return;
+    }
 
     if (!isValidPhoneBR(whatsapp)) {
       setErrorMsg('Informe um número de WhatsApp válido com DDD.');
@@ -97,6 +143,7 @@ export function DeliveryAndHoursSettings({
 
     const digits = whatsapp.replace(/\D/g, '');
     const normalizedWhatsapp = digits.startsWith('55') ? digits : `55${digits}`;
+    const normalizedServed = buildServedCityIds(storeCityId, servedCityIds);
 
     setSaving(true);
     try {
@@ -109,6 +156,9 @@ export function DeliveryAndHoursSettings({
         estimatedTimeMax: Math.max(10, Number(estimatedTimeMax) || 45),
         address: sanitizeText(storeAddress, 200),
         city: sanitizeText(storeCity, 80),
+        state: storeState.toUpperCase().slice(0, 2),
+        cityId: storeCityId,
+        servedCityIds: normalizedServed,
         lat: storeLat,
         lng: storeLng,
         deliveryConfig,
@@ -118,7 +168,7 @@ export function DeliveryAndHoursSettings({
         updatedAt: serverTimestamp(),
       });
       await onUpdated();
-      setSavedNotice('Configurações de entrega, horários e WhatsApp salvas com sucesso.');
+      setSavedNotice('Configurações de cidade, entrega, horários e WhatsApp salvas com sucesso.');
       setTimeout(() => setSavedNotice(''), 3500);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `stores/${store.id}`);
@@ -220,8 +270,20 @@ export function DeliveryAndHoursSettings({
           </label>
         </div>
 
-        {/* Store Location Pin */}
-        <div className="space-y-3 pt-3 border-t border-stone-200 dark:border-stone-800">
+        {/* Store Location & Structured IBGE City */}
+        <div className="space-y-4 pt-3 border-t border-stone-200 dark:border-stone-800">
+          {missingCityOnStore && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Loja oculta no marketplace — cidade não definida</p>
+                <p className="text-[11px] opacity-90">
+                  Selecione a cidade e o estado oficiais (IBGE) abaixo e salve para que clientes da sua região encontrem sua loja.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">Endereço da loja</label>
@@ -233,17 +295,25 @@ export function DeliveryAndHoursSettings({
                 className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Cidade</label>
-              <input
-                type="text"
-                value={storeCity}
-                onChange={(e) => setStoreCity(e.target.value)}
-                placeholder="São Paulo"
-                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm"
-              />
-            </div>
+            <CityPickerField
+              label="Cidade sede da loja (IBGE)"
+              valueCityId={storeCityId}
+              required
+              onSelect={(c) => {
+                setStoreCityId(c.cityId);
+                setStoreCity(c.city);
+                setStoreState(c.state);
+                setServedCityIds((prev) => buildServedCityIds(c.cityId, prev));
+              }}
+            />
           </div>
+
+          <ServedCitiesEditor
+            primaryCityId={storeCityId}
+            servedCityIds={servedCityIds}
+            onChange={setServedCityIds}
+          />
+
           <div className="space-y-1.5">
             <p className="text-xs font-semibold flex items-center gap-1.5">
               <MapPin className="w-4 h-4 text-[#EA1D2C]" />
@@ -258,7 +328,15 @@ export function DeliveryAndHoursSettings({
                 setStoreLat(picked.lat);
                 setStoreLng(picked.lng);
                 if (picked.formattedAddress) setStoreAddress(picked.formattedAddress);
-                if (picked.city) setStoreCity(picked.city);
+                if (picked.city) {
+                  const matched = findCityByNameAndState(picked.city, picked.state);
+                  if (matched) {
+                    setStoreCityId(matched.cityId);
+                    setStoreCity(matched.city);
+                    setStoreState(matched.state);
+                    setServedCityIds((prev) => buildServedCityIds(matched.cityId, prev));
+                  }
+                }
               }}
             />
           </div>

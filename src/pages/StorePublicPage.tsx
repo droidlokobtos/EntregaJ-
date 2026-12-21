@@ -17,8 +17,11 @@ import {
 import { CartDrawer } from '../components/CartDrawer';
 import { ProductModal } from '../components/ProductModal';
 import { useCart } from '../contexts/CartContext';
+import { useCity } from '../contexts/CityContext';
+import { doesStoreServeCity, formatCityLabel } from '../lib/cities';
 import { listStoreAutoPromotions } from '../lib/couponService';
 import { isCategoryVisibleNow, isStoreCurrentlyOpen } from '../lib/deliveryCalc';
+import { getDevE2EData } from '../lib/e2eHarness';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   buildThemeCssVariables,
@@ -35,6 +38,7 @@ import { AutoPromotion, Category, Product, Store } from '../types/domain';
 export function StorePublicPage() {
   const { slug } = useParams<{ slug: string }>();
   const { store: cartStore, itemCount, subtotal, syncStoreSnapshot } = useCart();
+  const { selectedCity, setSelectorOpen } = useCity();
 
   const [store, setStore] = useState<Store | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -63,6 +67,22 @@ export function StorePublicPage() {
       setLoading(true);
       setNotFound(false);
       try {
+        const devFixture = getDevE2EData();
+        if (devFixture?.stores) {
+          const found = devFixture.stores.find((s) => s.slug === slug);
+          if (!found) {
+            if (active) setNotFound(true);
+            return;
+          }
+          if (active) {
+            setStore(found);
+            syncStoreSnapshot(found);
+            setCategories([]);
+            setProducts([]);
+            setAutoPromotions([]);
+          }
+          return;
+        }
         const slugSnap = await getDoc(doc(db, 'storeSlugs', slug));
         if (!slugSnap.exists()) {
           if (active) setNotFound(true);
@@ -303,6 +323,9 @@ export function StorePublicPage() {
   const safeCustomCss = theme.customCss ? sanitizeStoreCustomCss(theme.customCss).safeCss : '';
   const isDarkTheme = theme.colorMode === 'dark' || theme.darkMode;
   const isStoreBlocked = store.status !== 'active' || store.subscriptionStatus === 'blocked';
+  const outsideCustomerCity =
+    Boolean(store.cityId || store.city) && !doesStoreServeCity(store, selectedCity);
+  const pickupAvailable = store.deliveryConfig?.pickupEnabled !== false;
   const displayName = theme.displayName || store.name;
   const extraBanners = theme.bannerCarouselUrls || theme.bannerCarousel || [];
   const carouselBanners = [
@@ -477,6 +500,46 @@ export function StorePublicPage() {
         {isStoreBlocked && (
           <div className="p-4 rounded-2xl border border-red-300 dark:border-red-900 bg-red-50/90 dark:bg-red-950/40 text-xs sm:text-sm text-red-800 dark:text-red-200 font-semibold">
             Este estabelecimento está temporariamente indisponível para novos pedidos.
+          </div>
+        )}
+
+        {/* Option A: Direct link opened from another city */}
+        {!isStoreBlocked && outsideCustomerCity && (
+          <div
+            role="status"
+            data-testid="outside-city-banner"
+            className="p-4 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 flex flex-wrap items-start justify-between gap-3 text-xs sm:text-sm text-amber-950 dark:text-amber-100"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <MapPin className="w-5 h-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <div className="space-y-1">
+                <p className="font-bold">
+                  Esta loja fica em {store.city || 'outra cidade'}
+                  {store.state ? ` - ${store.state}` : ''} e não entrega em{' '}
+                  {formatCityLabel(selectedCity)}.
+                </p>
+                <p className="text-xs opacity-90">
+                  {pickupAvailable
+                    ? 'Você pode navegar normalmente pelo cardápio e concluir o pedido escolhendo Retirada no balcão no checkout.'
+                    : 'A entrega para sua cidade atual não está disponível nesta loja.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectorOpen(true)}
+                className="px-3.5 py-2 min-h-[40px] rounded-xl border border-amber-400 dark:border-amber-700 bg-white dark:bg-stone-900 text-xs font-bold hover:bg-amber-100/60"
+              >
+                Trocar cidade
+              </button>
+              <Link
+                to="/"
+                className="px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-900 dark:bg-white text-white dark:text-stone-900 text-xs font-bold inline-flex items-center"
+              >
+                Ver lojas em {selectedCity.city}
+              </Link>
+            </div>
           </div>
         )}
 

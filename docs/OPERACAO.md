@@ -77,6 +77,15 @@ O Firebase (plano Blaze) inclui uma **cota gratuita mensal generosa** (50k leitu
 2. Verifique se o celular não congelou o heartbeat em segundo plano (se ficar > 120s sem ping, a função `sweepExpiredOffersAndHeartbeats` marca como ausente para não travar a fila). Basta reabrir o app e tocar novamente em **Online**.
 3. Verifique nas configurações da loja se o modo de entregadores aceita **Plataforma** ou apenas **Próprios**.
 
-### 4.6 Rollback Rápido de Deploy
+### 4.6 Loja ativa não aparece no marketplace
+1. Verifique em `/painel` (aba **Entrega e Horários**) ou em `/master` (alerta no topo de **Lojas**) se a loja possui **Cidade IBGE (`cityId`)** e **`servedCityIds`** preenchidos.
+2. Lojas sem cidade estruturada ficam automaticamente ocultas do marketplace para evitar mistura entre cidades. No `/master`, utilize o botão **Migrar cidades legadas** ou edite a loja manualmente.
+3. Confirme também em `/master → Marketplace` se a cidade da loja está ativa em `activeCityIds` e se o índice composto `stores (status ASC, servedCityIds ARRAY_CONTAINS)` foi implantado (`firebase deploy --only firestore:indexes`).
+
+### 4.7 Funcionário removido ou bloqueado ainda relata tela anterior
+1. A revogação de acesso opera em tempo real via `onSnapshot` e revalidação de foco, além de bloqueio nas `firestore.rules`.
+2. Peça para recarregar a página caso o aparelho estivesse totalmente offline; qualquer tentativa de leitura ou gravação será rejeitada imediatamente pelo Firestore com `PERMISSION_DENIED`.
+
+### 4.8 Rollback Rápido de Deploy
 - **Hosting:** Firebase Console → **Hosting → Histórico de versões** → clique nos 3 pontos da versão anterior estável → **Reverter**.
 - **Rules:** execute `git checkout <commit_anterior> -- firestore.rules storage.rules` e faça `firebase deploy --only firestore:rules,storage`.

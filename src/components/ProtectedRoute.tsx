@@ -1,6 +1,6 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { Lock, LogIn } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { Clock, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { StorePermissionKey } from '../types/domain';
 
@@ -10,17 +10,35 @@ interface ProtectedRouteProps {
   requireMaster?: boolean;
   requireStoreAccess?: boolean;
   requireStorePermission?: StorePermissionKey;
+  requireCourier?: boolean;
 }
 
+/**
+ * Verifies server-sourced roles BEFORE mounting/rendering any lazy child chunk.
+ * - Unauthenticated or pure customers accessing restricted URLs are redirected silently
+ *   to "/" with `replace` (never flashing management UI or revealing panel names).
+ * - Pending couriers see only a neutral "Cadastro em análise" screen.
+ * - Authenticated staff lacking a specific module permission see a neutral 403 message.
+ */
 export function ProtectedRoute({
   children,
   requireAuth = true,
   requireMaster = false,
   requireStoreAccess = false,
   requireStorePermission,
+  requireCourier = false,
 }: ProtectedRouteProps) {
-  const { authReady, firebaseUser, isMaster, activeStore, activePermissions, hasPermission } =
-    useAuth();
+  const {
+    authReady,
+    firebaseUser,
+    isMaster,
+    hasStoreAccess,
+    activeStore,
+    hasPermission,
+    isApprovedCourier,
+    isPendingCourier,
+    isBlockedCourier,
+  } = useAuth();
 
   if (!authReady) {
     return (
@@ -31,78 +49,97 @@ export function ProtectedRoute({
     );
   }
 
+  // Unauthenticated visitor hitting any restricted URL -> silent redirect to Home
   if (requireAuth && !firebaseUser) {
-    return (
-      <div className="max-w-lg mx-auto px-4 py-16">
-        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-red-50 dark:bg-red-950/50 text-[#EA1D2C] mx-auto flex items-center justify-center">
-            <LogIn className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold">Autenticação necessária</h1>
-          <p className="text-sm text-stone-600 dark:text-stone-400">
-            Entre com sua conta Google ou telefone verificado para acessar esta área protegida.
-          </p>
-          <Link
-            to="/entrar"
-            className="inline-flex items-center justify-center px-6 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-semibold hover:bg-red-700 transition-colors"
-          >
-            Ir para login
-          </Link>
-        </div>
-      </div>
-    );
+    return <Navigate to="/" replace />;
   }
 
+  // Master-only route
   if (requireMaster && !isMaster) {
-    return (
-      <div className="max-w-lg mx-auto px-4 py-16">
-        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 mx-auto flex items-center justify-center">
-            <Lock className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold">Acesso restrito ao Master</h1>
-          <p className="text-sm text-stone-600 dark:text-stone-400">
-            Seu perfil atual não possui privilégios de administrador geral da plataforma.
-          </p>
-          <Link
-            to="/"
-            className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
-          >
-            Voltar ao marketplace
-          </Link>
-        </div>
-      </div>
-    );
+    return <Navigate to="/" replace />;
   }
 
-  const hasAnyStoreAccess =
-    Boolean(activeStore) &&
-    (isMaster || activeStore?.ownerId === firebaseUser?.uid || Boolean(activePermissions));
-
-  if ((requireStoreAccess && !hasAnyStoreAccess) || (requireStorePermission && (!activeStore || !hasPermission(requireStorePermission)))) {
-    return (
-      <div className="max-w-lg mx-auto px-4 py-16">
-        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 mx-auto flex items-center justify-center">
-            <Lock className="w-6 h-6" />
+  // Courier-only operational route
+  if (requireCourier) {
+    if (isMaster || isApprovedCourier) {
+      return <>{children}</>;
+    }
+    if (isPendingCourier) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16">
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 mx-auto flex items-center justify-center">
+              <Clock className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold">Cadastro em análise</h1>
+            <p className="text-sm text-stone-600 dark:text-stone-400">
+              Seu cadastro está em revisão. Assim que for aprovado, seu acesso será liberado automaticamente.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              Voltar ao início
+            </Link>
           </div>
-          <h1 className="text-xl font-bold">
-            {activeStore ? 'Permissão insuficiente nesta loja' : 'Nenhum estabelecimento selecionado'}
-          </h1>
-          <p className="text-sm text-stone-600 dark:text-stone-400">
-            {activeStore
-              ? 'Solicite ao proprietário do estabelecimento a liberação desta permissão no painel de equipe.'
-              : 'Crie seu estabelecimento, aceite um convite pendente ou carregue os dados de demonstração na área de conta.'}
-          </p>
-          <Link
-            to="/entrar"
-            className="inline-flex items-center justify-center px-6 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-semibold hover:bg-red-700 transition-colors"
-          >
-            Configurar acesso
-          </Link>
         </div>
-      </div>
-    );
+      );
+    }
+    if (isBlockedCourier) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16">
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 mx-auto flex items-center justify-center">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold">Você não tem acesso a esta página</h1>
+            <p className="text-sm text-stone-600 dark:text-stone-400">
+              Este acesso encontra-se indisponível no momento.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              Voltar ao início
+            </Link>
+          </div>
+        </div>
+      );
+    }
+    // Pure customer hitting /entregador -> silent redirect to Home
+    return <Navigate to="/" replace />;
+  }
+
+  // Store-scoped route
+  if (requireStoreAccess && !hasStoreAccess) {
+    return <Navigate to="/" replace />;
+  }
+
+  if (requireStorePermission) {
+    if (!hasStoreAccess) {
+      return <Navigate to="/" replace />;
+    }
+    if (!activeStore || !hasPermission(requireStorePermission)) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16">
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 mx-auto flex items-center justify-center">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold">Você não tem acesso a esta página</h1>
+            <p className="text-sm text-stone-600 dark:text-stone-400">
+              Seu perfil atual não possui autorização para abrir este recurso.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 text-sm font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              Voltar ao início
+            </Link>
+          </div>
+        </div>
+      );
+    }
   }
 
   return <>{children}</>;

@@ -16,6 +16,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -23,10 +24,21 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType, testConnection } from '../lib/firebase';
+import { getCourierRegistrationStatus } from '../lib/dispatchService';
+import { getDevE2ESession } from '../lib/e2eHarness';
+import {
+  auth,
+  db,
+  ensureAuthenticatedCustomer,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '../lib/firebase';
 import { unregisterCurrentDevicePushToken } from '../lib/pushService';
 import { sanitizeText } from '../lib/validators';
 import {
+  Courier,
+  CourierRegistrationStatus,
   DEFAULT_ROLE_PERMISSIONS,
   GuestSession,
   StaffInvite,
@@ -43,6 +55,9 @@ import {
 const BOOTSTRAP_MASTER_EMAIL = 'wesleiwilliamemprego@gmail.com';
 const GUEST_STORAGE_KEY = 'entregaja_guest_session';
 const THEME_STORAGE_KEY = 'entregaja_dark_mode';
+const VIEW_MODE_STORAGE_KEY = 'entregaja_view_mode_v1';
+
+export type WorkspaceViewMode = 'customer' | 'staff';
 
 interface AuthContextValue {
   authReady: boolean;
@@ -53,16 +68,27 @@ interface AuthContextValue {
   pendingInvites: StaffInvite[];
   activeStore: Store | null;
   activePermissions: StorePermissions | null;
+  courierProfile: Courier | null;
+  courierStatus: 'none' | CourierRegistrationStatus;
+  isApprovedCourier: boolean;
+  isPendingCourier: boolean;
+  isBlockedCourier: boolean;
   isMaster: boolean;
+  hasStoreAccess: boolean;
+  hasAnyManagementRole: boolean;
+  viewMode: WorkspaceViewMode;
+  setViewMode: (mode: WorkspaceViewMode) => void;
   effectiveRole: UserRole;
   guestSession: GuestSession | null;
+  isAnonymousGuest: boolean;
   darkMode: boolean;
   toggleDarkMode: () => void;
   hasPermission: (perm: StorePermissionKey) => boolean;
   signInWithGoogle: () => Promise<void>;
   sendPhoneOtp: (phoneE164: string, recaptchaContainerId: string) => Promise<ConfirmationResult>;
-  loginAsGuest: (name: string, phone: string) => void;
-  logoutGuest: () => void;
+  ensureAnonymousSession: () => Promise<User>;
+  loginAsGuest: (name: string, phone: string) => Promise<User>;
+  logoutGuest: () => Promise<void>;
   signOutUser: () => Promise<void>;
   switchActiveStore: (storeId: string) => Promise<void>;
   claimStaffInvite: (invite: StaffInvite) => Promise<void>;
@@ -83,7 +109,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [pendingInvites, setPendingInvites] = useState<StaffInvite[]>([]);
   const [activeStore, setActiveStore] = useState<Store | null>(null);
   const [activePermissions, setActivePermissions] = useState<StorePermissions | null>(null);
+  const [courierProfile, setCourierProfile] = useState<Courier | null>(null);
   const [isMasterDoc, setIsMasterDoc] = useState(false);
+  const [rawViewMode, setRawViewMode] = useState<WorkspaceViewMode>(() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'customer' ? 'customer' : 'staff';
+    } catch {
+      return 'staff';
+    }
+  });
   const [guestSession, setGuestSession] = useState<GuestSession | null>(() => {
     try {
       const raw = localStorage.getItem(GUEST_STORAGE_KEY);
@@ -113,29 +147,105 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     testConnection();
   }, []);
 
+  const isAnonymousGuest = Boolean(firebaseUser?.isAnonymous);
+
   const isMaster = useMemo(() => {
-    if (!firebaseUser) return false;
+    if (!firebaseUser || firebaseUser.isAnonymous) return false;
     const isBootstrap =
       firebaseUser.email === BOOTSTRAP_MASTER_EMAIL && firebaseUser.emailVerified === true;
     return isBootstrap || isMasterDoc;
   }, [firebaseUser, isMasterDoc]);
 
+  const courierStatus: 'none' | CourierRegistrationStatus = useMemo(() => {
+    if (!courierProfile) return 'none';
+    return getCourierRegistrationStatus(courierProfile);
+  }, [courierProfile]);
+
+  const isApprovedCourier = useMemo(
+    () => Boolean(courierProfile && courierProfile.approved === true && courierStatus === 'APROVADO'),
+    [courierProfile, courierStatus]
+  );
+
+  const isPendingCourier = useMemo(
+    () => Boolean(courierProfile && courierStatus === 'PENDENTE'),
+    [courierProfile, courierStatus]
+  );
+
+  const isBlockedCourier = useMemo(
+    () =>
+      Boolean(
+        courierProfile && (courierStatus === 'BLOQUEADO' || courierStatus === 'REPROVADO')
+      ),
+    [courierProfile, courierStatus]
+  );
+
+  const hasStoreAccess = useMemo(() => {
+    if (!firebaseUser) return false;
+    if (isMaster) return Boolean(activeStore || memberships.length > 0);
+    if (!activeStore) return false;
+    if (activeStore.ownerId === firebaseUser.uid) return true;
+    return Boolean(activePermissions);
+  }, [firebaseUser, isMaster, activeStore, memberships.length, activePermissions]);
+
+  const hasAnyManagementRole = useMemo(
+    () => isMaster || hasStoreAccess || isApprovedCourier,
+    [isMaster, hasStoreAccess, isApprovedCourier]
+  );
+
+  // Pure customers are ALWAYS locked to 'customer' viewMode
+  const viewMode: WorkspaceViewMode = hasAnyManagementRole ? rawViewMode : 'customer';
+
+  const setViewMode = useCallback(
+    (mode: WorkspaceViewMode) => {
+      const next: WorkspaceViewMode = hasAnyManagementRole ? mode : 'customer';
+      setRawViewMode(next);
+      try {
+        localStorage.setItem(VIEW_MODE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    },
+    [hasAnyManagementRole]
+  );
+
   const loadUserWorkspace = useCallback(async (user: User) => {
     const uid = user.uid;
+
+    // Anonymous guest auth: keep strictly as customer session without writing verified-only /users/{uid} profile
+    if (user.isAnonymous) {
+      setIsMasterDoc(false);
+      setCourierProfile(null);
+      setProfile(null);
+      setPrivateInfo(null);
+      setMemberships([]);
+      setPendingInvites([]);
+      setActiveStore(null);
+      setActivePermissions(null);
+      return;
+    }
+
     const isBootstrapMaster =
       user.email === BOOTSTRAP_MASTER_EMAIL && user.emailVerified === true;
 
-    // 1. Check /admins/{uid}
+    // 1. Check /admins/{uid} (strictly server-verified active admin doc)
     let hasAdminDoc = false;
     try {
       const adminSnap = await getDoc(doc(db, 'admins', uid));
-      hasAdminDoc = adminSnap.exists();
+      hasAdminDoc = adminSnap.exists() && adminSnap.data().active !== false;
     } catch {
       hasAdminDoc = false;
     }
     setIsMasterDoc(hasAdminDoc);
 
-    // 2. Load or initialize /users/{uid} and /users/{uid}/private/info
+    // 2. Check /couriers/{uid}
+    try {
+      const courierSnap = await getDoc(doc(db, 'couriers', uid));
+      setCourierProfile(courierSnap.exists() ? (courierSnap.data() as Courier) : null);
+    } catch {
+      setCourierProfile(null);
+    }
+
+    // 3. Load or initialize /users/{uid} and /users/{uid}/private/info
     const userRef = doc(db, 'users', uid);
     let userSnap;
     try {
@@ -201,7 +311,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setProfile(loadedProfile);
 
-    // 3. Load user store memberships
+    // 4. Load user store memberships
     let loadedMemberships: UserMembership[] = [];
     try {
       const mQuery = query(collection(db, 'users', uid, 'memberships'), limit(30));
@@ -212,7 +322,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       handleFirestoreError(error, OperationType.LIST, `users/${uid}/memberships`);
     }
 
-    // 4. Load pending staff invites matching verified email or phone
+    // 5. Load pending staff invites matching verified email or phone
     const invitesFound: StaffInvite[] = [];
     if (user.emailVerified && user.email) {
       try {
@@ -248,7 +358,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setPendingInvites(invitesFound);
 
-    // 5. Load active store + RBAC permissions
+    // 6. Load active store + server-verified RBAC permissions
     const targetStoreId =
       loadedProfile.activeStoreId ||
       (loadedMemberships.length > 0 ? loadedMemberships[0].storeId : undefined);
@@ -266,15 +376,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const storeSnap = await getDoc(doc(db, 'stores', targetStoreId));
         if (storeSnap.exists()) {
           const storeData = storeSnap.data() as Store;
-          setActiveStore(storeData);
-
           if (isBootstrapMaster || hasAdminDoc || storeData.ownerId === uid) {
+            setActiveStore(storeData);
             setActivePermissions(DEFAULT_ROLE_PERMISSIONS.DONO);
           } else {
             const staffSnap = await getDoc(doc(db, 'stores', targetStoreId, 'staff', uid));
             if (staffSnap.exists() && staffSnap.data().active === true) {
+              setActiveStore(storeData);
               setActivePermissions(staffSnap.data().permissions as StorePermissions);
             } else {
+              // Revoked or non-existent staff doc: strip access immediately
+              setActiveStore(null);
               setActivePermissions(null);
             }
           }
@@ -293,6 +405,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // DEV-only E2E session override (tree-shaken completely in production builds)
+    const devSession = getDevE2ESession();
+    if (devSession) {
+      const mockUser = {
+        uid: devSession.uid,
+        email: devSession.email || null,
+        emailVerified: Boolean(devSession.email),
+        displayName: devSession.displayName,
+        phoneNumber: null,
+        photoURL: null,
+      } as unknown as User;
+      setFirebaseUser(mockUser);
+      setIsMasterDoc(Boolean(devSession.isMaster));
+      setProfile({
+        uid: devSession.uid,
+        displayName: devSession.displayName,
+        role: devSession.isMaster ? 'MASTER' : 'CLIENTE',
+        ...devSession.profile,
+      });
+      setPrivateInfo({ uid: devSession.uid, email: devSession.email, lgpdAccepted: true });
+      setMemberships(devSession.memberships || []);
+      setActiveStore(devSession.activeStore ?? null);
+      setActivePermissions(devSession.activePermissions ?? null);
+      setCourierProfile(devSession.courierProfile ?? null);
+      if (devSession.viewMode) setRawViewMode(devSession.viewMode);
+      setAuthReady(true);
+      return;
+    }
+
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
@@ -304,6 +445,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setPendingInvites([]);
         setActiveStore(null);
         setActivePermissions(null);
+        setCourierProfile(null);
         setIsMasterDoc(false);
       }
       setAuthReady(true);
@@ -311,16 +453,96 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, [loadUserWorkspace]);
 
+  // Real-time listeners for IMMEDIATE role/permission revocation (admins, memberships, courier)
+  // Skipped for Firebase Anonymous Auth guests (pure customers without privileged roles)
+  useEffect(() => {
+    if (!firebaseUser || firebaseUser.isAnonymous || getDevE2ESession()) return;
+    const uid = firebaseUser.uid;
+
+    const unsubAdmin = onSnapshot(
+      doc(db, 'admins', uid),
+      (snap) => {
+        setIsMasterDoc(snap.exists() && snap.data().active !== false);
+      },
+      () => {
+        setIsMasterDoc(false);
+      }
+    );
+
+    const unsubCourier = onSnapshot(
+      doc(db, 'couriers', uid),
+      (snap) => {
+        setCourierProfile(snap.exists() ? (snap.data() as Courier) : null);
+      },
+      () => {
+        setCourierProfile(null);
+      }
+    );
+
+    const unsubMemberships = onSnapshot(
+      query(collection(db, 'users', uid, 'memberships'), limit(30)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as UserMembership)
+          .filter((m) => m.active);
+        setMemberships(list);
+      },
+      () => {}
+    );
+
+    const onWindowFocus = () => {
+      void loadUserWorkspace(firebaseUser);
+    };
+    window.addEventListener('focus', onWindowFocus);
+    const interval = window.setInterval(() => {
+      void loadUserWorkspace(firebaseUser);
+    }, 60_000);
+
+    return () => {
+      unsubAdmin();
+      unsubCourier();
+      unsubMemberships();
+      window.removeEventListener('focus', onWindowFocus);
+      window.clearInterval(interval);
+    };
+  }, [firebaseUser, loadUserWorkspace]);
+
+  // Real-time listener on active store staff record -> immediate revocation if removed/deactivated
+  useEffect(() => {
+    if (!firebaseUser || firebaseUser.isAnonymous || !activeStore || getDevE2ESession()) return;
+    if (isMaster || activeStore.ownerId === firebaseUser.uid) return;
+
+    const staffRef = doc(db, 'stores', activeStore.id, 'staff', firebaseUser.uid);
+    const unsub = onSnapshot(
+      staffRef,
+      (snap) => {
+        if (!snap.exists() || snap.data().active !== true) {
+          setActivePermissions(null);
+          setActiveStore(null);
+        } else {
+          setActivePermissions(snap.data().permissions as StorePermissions);
+        }
+      },
+      () => {
+        setActivePermissions(null);
+        setActiveStore(null);
+      }
+    );
+    return unsub;
+  }, [firebaseUser, activeStore, isMaster]);
+
+  // Strictly derived from verified server documents — NEVER trusts self-writable profile.role
   const effectiveRole: UserRole = useMemo(() => {
     if (isMaster) return 'MASTER';
     if (activeStore && firebaseUser && activeStore.ownerId === firebaseUser.uid) return 'DONO';
-    if (activeStore) {
+    if (activeStore && activePermissions) {
       const m = memberships.find((item) => item.storeId === activeStore.id);
       if (m) return m.role;
+      return 'ATENDENTE';
     }
-    if (profile?.role) return profile.role;
+    if (isApprovedCourier) return 'ENTREGADOR';
     return 'CLIENTE';
-  }, [isMaster, activeStore, firebaseUser, memberships, profile]);
+  }, [isMaster, activeStore, firebaseUser, activePermissions, memberships, isApprovedCourier]);
 
   const hasPermission = useCallback(
     (perm: StorePermissionKey): boolean => {
@@ -362,33 +584,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const loginAsGuest = useCallback((name: string, phone: string) => {
+  const ensureAnonymousSession = useCallback(async (): Promise<User> => {
+    const user = await ensureAuthenticatedCustomer();
+    setFirebaseUser(user);
+    return user;
+  }, []);
+
+  const loginAsGuest = useCallback(async (name: string, phone: string): Promise<User> => {
     const session: GuestSession = {
       name: sanitizeText(name, VALIDATION_LIMITS.DISPLAY_NAME_MAX),
       phone: sanitizeText(phone, VALIDATION_LIMITS.PHONE_MAX),
       lgpdAccepted: true,
     };
+    const user = await ensureAuthenticatedCustomer();
+    setFirebaseUser(user);
     setGuestSession(session);
     try {
       localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(session));
     } catch {
       // ignore
     }
+    return user;
   }, []);
 
-  const logoutGuest = useCallback(() => {
+  const logoutGuest = useCallback(async () => {
     setGuestSession(null);
     try {
       localStorage.removeItem(GUEST_STORAGE_KEY);
     } catch {
       // ignore
     }
+    if (auth.currentUser?.isAnonymous) {
+      await signOut(auth).catch(() => {});
+    }
   }, []);
 
   const signOutUser = useCallback(async () => {
     const uid = auth.currentUser?.uid;
-    if (uid) {
+    if (uid && !auth.currentUser?.isAnonymous) {
       await unregisterCurrentDevicePushToken(uid);
+    }
+    setGuestSession(null);
+    try {
+      localStorage.removeItem(GUEST_STORAGE_KEY);
+    } catch {
+      // ignore
     }
     await signOut(auth);
   }, []);
@@ -451,6 +691,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await batch.commit();
+        setRawViewMode('staff');
         await loadUserWorkspace(firebaseUser);
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `staffInvites/${invite.id}`);
@@ -487,7 +728,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser, loadUserWorkspace]);
 
   const exportMyData = useCallback(async (): Promise<string> => {
-    if (!firebaseUser) return JSON.stringify({ guestSession }, null, 2);
+    if (!firebaseUser || firebaseUser.isAnonymous) {
+      return JSON.stringify({ uid: firebaseUser?.uid || null, guestSession }, null, 2);
+    }
     const payload = {
       exportedAt: new Date().toISOString(),
       profile,
@@ -498,8 +741,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser, guestSession, profile, privateInfo, memberships]);
 
   const deleteMyAccountData = useCallback(async () => {
-    if (!firebaseUser) {
-      logoutGuest();
+    if (!firebaseUser || firebaseUser.isAnonymous) {
+      await logoutGuest();
       return;
     }
     const uid = firebaseUser.uid;
@@ -514,7 +757,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser, logoutGuest]);
 
   const refreshSessionData = useCallback(async () => {
-    if (firebaseUser) {
+    if (firebaseUser && !getDevE2ESession()) {
       await loadUserWorkspace(firebaseUser);
     }
   }, [firebaseUser, loadUserWorkspace]);
@@ -532,14 +775,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     pendingInvites,
     activeStore,
     activePermissions,
+    courierProfile,
+    courierStatus,
+    isApprovedCourier,
+    isPendingCourier,
+    isBlockedCourier,
     isMaster,
+    hasStoreAccess,
+    hasAnyManagementRole,
+    viewMode,
+    setViewMode,
     effectiveRole,
     guestSession,
+    isAnonymousGuest,
     darkMode,
     toggleDarkMode,
     hasPermission,
     signInWithGoogle,
     sendPhoneOtp,
+    ensureAnonymousSession,
     loginAsGuest,
     logoutGuest,
     signOutUser,

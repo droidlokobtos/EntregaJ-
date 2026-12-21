@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Bike,
   CheckCircle2,
@@ -21,6 +22,7 @@ import {
   Download,
   Globe2,
   LifeBuoy,
+  MapPin,
   Search,
   Settings,
   ShieldAlert,
@@ -34,6 +36,7 @@ import { MasterSettingsAndProdPanel } from '../components/master/MasterSettingsA
 import { MasterSupportPanel } from '../components/master/MasterSupportPanel';
 import { MobileBottomNav } from '../components/mobile/MobileBottomNav';
 import { useAuth } from '../contexts/AuthContext';
+import { findCityById, formatCityLabel, isStoreMissingCity } from '../lib/cities';
 import {
   DEFAULT_PLATFORM_DISPATCH_CONFIG,
   getCourierRegistrationStatus,
@@ -41,7 +44,10 @@ import {
 import { listAllOrdersForMasterFinance } from '../lib/financialService';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCentsBRL } from '../lib/money';
-import { getPlatformGlobalConfig } from '../lib/platformMasterService';
+import {
+  getPlatformGlobalConfig,
+  migrateStoresMissingCity,
+} from '../lib/platformMasterService';
 import {
   DEFAULT_PLATFORM_GLOBAL_CONFIG,
   resolveStoreMonthlyCharge,
@@ -97,6 +103,8 @@ export function MasterPanelPage({
   const [savingCfg, setSavingCfg] = useState(false);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
+  const [migratingCities, setMigratingCities] = useState(false);
+  const [cityFilterId, setCityFilterId] = useState<string>('all');
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [actionToast, setActionToast] = useState('');
 
@@ -143,25 +151,59 @@ export function MasterPanelPage({
       .sort((a, b) => (a.queueSince ?? a.onlineSince ?? 0) - (b.queueSince ?? b.onlineSince ?? 0));
   }, [couriers]);
 
+  const missingCityStores = useMemo(
+    () => stores.filter((s) => isStoreMissingCity(s)),
+    [stores]
+  );
+
+  const cityFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    stores.forEach((s) => {
+      if (s.cityId) {
+        const c = findCityById(s.cityId);
+        map.set(s.cityId, c ? formatCityLabel(c) : `${s.city || s.cityId}${s.state ? ` - ${s.state}` : ''}`);
+      }
+    });
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+  }, [stores]);
+
+  const filteredStoresByCity = useMemo(() => {
+    if (cityFilterId === 'all') return stores;
+    if (cityFilterId === 'missing') return stores.filter((s) => isStoreMissingCity(s));
+    return stores.filter(
+      (s) =>
+        s.cityId === cityFilterId ||
+        (Array.isArray(s.servedCityIds) && s.servedCityIds.includes(cityFilterId))
+    );
+  }, [stores, cityFilterId]);
+
+  const filteredOrdersByCity = useMemo(() => {
+    if (cityFilterId === 'all') return orders;
+    const allowedIds = new Set(filteredStoresByCity.map((s) => s.id));
+    return orders.filter((o) => allowedIds.has(o.storeId));
+  }, [orders, filteredStoresByCity, cityFilterId]);
+
   const productMetrics = useMemo(() => {
-    const activeStores = stores.filter(
+    const activeStores = filteredStoresByCity.filter(
       (s) => s.status === 'active' && s.subscriptionStatus !== 'blocked'
     ).length;
-    const blockedStores = stores.filter(
+    const blockedStores = filteredStoresByCity.filter(
       (s) => s.status === 'blocked' || s.status === 'suspended' || s.subscriptionStatus === 'blocked'
     ).length;
 
     const now = Date.now();
     const dayAgo = now - 24 * 60 * 60 * 1000;
-    const ordersLast24h = orders.filter((o) => {
+    const ordersLast24h = filteredOrdersByCity.filter((o) => {
       const ts = o.statusHistory?.[0]?.at ?? 0;
       return ts >= dayAgo;
     }).length;
 
-    const delivered = orders.filter((o) => o.status === 'ENTREGUE');
-    const cancelled = orders.filter((o) => o.status === 'CANCELADO');
+    const delivered = filteredOrdersByCity.filter((o) => o.status === 'ENTREGUE');
+    const cancelled = filteredOrdersByCity.filter((o) => o.status === 'CANCELADO');
     const completionRate =
-      orders.length > 0 ? Math.round((delivered.length / orders.length) * 100) : 0;
+      filteredOrdersByCity.length > 0
+        ? Math.round((delivered.length / filteredOrdersByCity.length) * 100)
+        : 0;
 
     // Average delivery time in minutes for orders with timestamps
     const deliveryDurations: number[] = [];
@@ -197,7 +239,7 @@ export function MasterPanelPage({
       cancelledCount: cancelled.length,
       topCancelReasons,
     };
-  }, [stores, orders]);
+  }, [filteredStoresByCity, filteredOrdersByCity]);
 
   const filteredLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
@@ -351,9 +393,29 @@ export function MasterPanelPage({
       await seedDemoPlatformData(firebaseUser.uid, true);
       await loadMasterData();
       await refreshSessionData();
-      setActionToast('Dados completos de demonstração (Fase 6) carregados com sucesso.');
+      setActionToast('Dados completos de demonstração carregados com sucesso.');
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleMigrateMissingCities = async () => {
+    if (!firebaseUser) return;
+    setMigratingCities(true);
+    try {
+      const count = await migrateStoresMissingCity({
+        stores,
+        actorUid,
+        actorName,
+      });
+      await loadMasterData();
+      setActionToast(
+        count > 0
+          ? `${count} loja(s) migrada(s) com cidade IBGE estruturada.`
+          : 'Nenhuma loja sem cidade pôde ser inferida automaticamente. Edite manualmente.'
+      );
+    } finally {
+      setMigratingCities(false);
     }
   };
 
@@ -430,6 +492,71 @@ export function MasterPanelPage({
           >
             ×
           </button>
+        </div>
+      )}
+
+      {/* Alert for stores missing structured city */}
+      {missingCityStores.length > 0 && (
+        <div className="p-4 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {missingCityStores.length} loja(s) sem cidade configurada — oculta(s) no marketplace
+              </p>
+              <p className="text-[11px] opacity-90">
+                Lojas sem cidade/UF (IBGE) não aparecem para clientes até serem regularizadas.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCityFilterId('missing');
+                handleSwitchTab('stores');
+              }}
+              className="px-3 py-1.5 min-h-[36px] rounded-xl border border-amber-400 font-bold"
+            >
+              Ver lojas sem cidade
+            </button>
+            <button
+              type="button"
+              disabled={migratingCities}
+              onClick={() => void handleMigrateMissingCities()}
+              className="px-3 py-1.5 min-h-[36px] rounded-xl bg-amber-600 text-white font-bold disabled:opacity-60"
+            >
+              {migratingCities ? 'Migrando...' : 'Auto-migrar legado'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* City filter strip for Overview & Stores */}
+      {(selectedTab === 'overview' || selectedTab === 'stores') && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl px-4 py-3 text-xs">
+          <span className="font-bold flex items-center gap-1.5 text-stone-700 dark:text-stone-300">
+            <MapPin className="w-4 h-4 text-[#EA1D2C]" />
+            Filtrar métricas e lojas por cidade:
+          </span>
+          <select
+            aria-label="Filtrar painel Master por cidade"
+            value={cityFilterId}
+            onChange={(e) => setCityFilterId(e.target.value)}
+            className="px-3 py-2 min-h-[40px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 text-xs font-semibold"
+          >
+            <option value="all">Todas as cidades ({stores.length} lojas)</option>
+            {cityFilterOptions.map(([cid, label]) => (
+              <option key={cid} value={cid}>
+                {label}
+              </option>
+            ))}
+            {missingCityStores.length > 0 && (
+              <option value="missing">
+                Sem cidade configurada ({missingCityStores.length})
+              </option>
+            )}
+          </select>
         </div>
       )}
 
@@ -540,7 +667,9 @@ export function MasterPanelPage({
               <p className="text-xs text-stone-500">Pedidos (24h / Total)</p>
               <p className="font-display text-2xl font-extrabold tabular-nums mt-1">
                 {productMetrics.ordersLast24h}{' '}
-                <span className="text-sm font-normal text-stone-400">/ {orders.length}</span>
+                <span className="text-sm font-normal text-stone-400">
+                  / {filteredOrdersByCity.length}
+                </span>
               </p>
             </div>
             <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl p-5">
@@ -729,17 +858,17 @@ export function MasterPanelPage({
           {/* Stores Management */}
           <section className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 space-y-4">
             <h2 className="font-display text-lg font-bold">
-              Lojas, Assinaturas, Inadimplência & LGPD ({stores.length})
+              Lojas, Assinaturas, Inadimplência & LGPD ({filteredStoresByCity.length})
             </h2>
             {loading ? (
               <div className="h-32 rounded-2xl bg-stone-100 dark:bg-stone-800 animate-pulse" />
-            ) : stores.length === 0 ? (
-              <p className="text-sm text-stone-500">Nenhuma loja cadastrada ainda.</p>
+            ) : filteredStoresByCity.length === 0 ? (
+              <p className="text-sm text-stone-500">Nenhuma loja encontrada para este filtro.</p>
             ) : (
               <>
                 {/* Mobile Stacked Cards */}
                 <div className="md:hidden space-y-3">
-                  {stores.map((s) => {
+                  {filteredStoresByCity.map((s) => {
                     const charge = resolveStoreMonthlyCharge(s, globalCfg);
                     return (
                       <div
@@ -752,7 +881,7 @@ export function MasterPanelPage({
                               {s.name}
                             </Link>
                             <span className="block text-xs font-mono text-stone-500 truncate">
-                              /r/{s.slug}
+                              /r/{s.slug} · {s.city ? `${s.city}/${s.state || ''}` : '⚠ Sem cidade'}
                             </span>
                           </div>
                           <span
@@ -841,7 +970,7 @@ export function MasterPanelPage({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                      {stores.map((s) => {
+                      {filteredStoresByCity.map((s) => {
                         const charge = resolveStoreMonthlyCharge(s, globalCfg);
                         return (
                           <tr key={s.id}>
@@ -850,8 +979,13 @@ export function MasterPanelPage({
                                 {s.name}
                               </Link>
                               <span className="block text-xs font-mono text-stone-500">
-                                /r/{s.slug}{' '}
-                                {s.supportAccessConsent ? '· ✓ Suporte autorizado' : ''}
+                                /r/{s.slug} ·{' '}
+                                {s.city ? (
+                                  <span>{s.city}/{s.state || ''}</span>
+                                ) : (
+                                  <span className="text-amber-600 font-bold">⚠ Sem cidade</span>
+                                )}
+                                {s.supportAccessConsent ? ' · ✓ Suporte autorizado' : ''}
                               </span>
                             </td>
                             <td className="py-3 pr-4">

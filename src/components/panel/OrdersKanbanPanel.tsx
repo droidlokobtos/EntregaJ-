@@ -86,6 +86,13 @@ import {
 import { ManualOrderModal } from './ManualOrderModal';
 import { OrderLocationMap } from './OrderLocationMap';
 import { ReceiptWidth, ThermalReceipt } from './ThermalReceipt';
+import { TechnicalErrorDetails } from '../TechnicalErrorDetails';
+import {
+  buildPermissionDiagnostic,
+  extractPermissionDiagnostic,
+  isPermissionDeniedError,
+  PermissionErrorDiagnostic,
+} from '../../lib/permissionDiagnostics';
 
 type KanbanColumnId = 'novos' | 'preparo' | 'prontos' | 'entrega' | 'finalizados' | 'cancelados';
 
@@ -170,9 +177,11 @@ export function OrdersKanbanPanel({ store, onStoreUpdated }: OrdersKanbanPanelPr
   const [showManualModal, setShowManualModal] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
-  const [actionFeedback, setActionFeedback] = useState<{ type: 'error' | 'ok'; text: string } | null>(
-    null
-  );
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'error' | 'ok';
+    text: string;
+    diagnostic?: PermissionErrorDiagnostic | null;
+  } | null>(null);
 
   const isOwnerOrMaster = isMaster || store.ownerId === firebaseUser?.uid;
   const actorUid = firebaseUser?.uid || 'staff';
@@ -596,15 +605,27 @@ export function OrdersKanbanPanel({ store, onStoreUpdated }: OrdersKanbanPanelPr
     setActionFeedback(null);
     setSimulating(true);
     try {
-      const res = await simulateDemoOrder(store);
+      const res = await simulateDemoOrder(store, { actorRole: effectiveRole });
       setActionFeedback({
         type: 'ok',
         text: `Pedido de demonstração #${res.orderNumber} criado na fila de novos!`,
       });
     } catch (err) {
+      const diagnostic =
+        extractPermissionDiagnostic(err) ||
+        (isPermissionDeniedError(err)
+          ? buildPermissionDiagnostic({
+              step: 'simulate_demo_order',
+              operation: 'transaction',
+              path: `orders/*`,
+              role: effectiveRole,
+              error: err,
+            })
+          : null);
       setActionFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : 'Não foi possível simular o pedido.',
+        diagnostic,
       });
     } finally {
       setSimulating(false);
@@ -925,21 +946,37 @@ export function OrdersKanbanPanel({ store, onStoreUpdated }: OrdersKanbanPanelPr
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSimulateOrder}
-                disabled={simulating || !alerts.isOnline}
-                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 text-xs font-semibold disabled:opacity-50"
-              >
-                <FlaskConical className="w-4 h-4 text-amber-600" />
-                {simulating ? 'Gerando...' : 'Simular novo pedido'}
-              </button>
+              {canUpdateStatus && (
+                <button
+                  type="button"
+                  onClick={handleSimulateOrder}
+                  disabled={
+                    simulating ||
+                    !alerts.isOnline ||
+                    store.status !== 'active' ||
+                    store.subscriptionStatus === 'blocked'
+                  }
+                  title={
+                    store.status !== 'active' || store.subscriptionStatus === 'blocked'
+                      ? 'Loja inativa ou assinatura bloqueada'
+                      : 'Cria um pedido de teste pelo fluxo restrito da equipe'
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 text-xs font-semibold disabled:opacity-50"
+                >
+                  <FlaskConical className="w-4 h-4 text-amber-600" />
+                  {simulating ? 'Gerando...' : 'Simular novo pedido'}
+                </button>
+              )}
 
               {canUpdateStatus && (
                 <button
                   type="button"
                   onClick={() => setShowManualModal(true)}
-                  disabled={!alerts.isOnline}
+                  disabled={
+                    !alerts.isOnline ||
+                    store.status !== 'active' ||
+                    store.subscriptionStatus === 'blocked'
+                  }
                   className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
@@ -1179,15 +1216,22 @@ export function OrdersKanbanPanel({ store, onStoreUpdated }: OrdersKanbanPanelPr
           </div>
 
           {actionFeedback && (
-            <p
-              className={`text-xs font-semibold ${
-                actionFeedback.type === 'error'
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-emerald-700 dark:text-emerald-400'
-              }`}
-            >
-              {actionFeedback.text}
-            </p>
+            <div className="space-y-1">
+              <p
+                className={`text-xs font-semibold ${
+                  actionFeedback.type === 'error'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {actionFeedback.text}
+              </p>
+              <TechnicalErrorDetails
+                diagnostic={actionFeedback.diagnostic}
+                role={effectiveRole}
+                isMaster={isMaster}
+              />
+            </div>
           )}
         </div>
 

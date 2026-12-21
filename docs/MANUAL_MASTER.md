@@ -12,9 +12,10 @@ Dentro da coleção `/admins/{uid}`, cada membro Master possui um subpapel com p
 
 ---
 
-## 2. Aprovação de Lojas e Entregadores
-- **Novas lojas:** revise nome, slug `/r/:slug`, WhatsApp e endereço. Toda loja nova inicia com **30 dias grátis** (configurável) e todos os módulos liberados (sem travas por plano). Você pode **Aprovar**, **Pausar** ou **Bloquear** uma loja a qualquer momento (lojas bloqueadas não aceitam novos pedidos).
-- **Entregadores da plataforma:** aprove ou bloqueie entregadores freelancers em `/master → Entregadores`. Somente entregadores com status `APROVADO` entram na fila FIFO.
+## 2. Aprovação de Lojas, Cidades IBGE e Entregadores
+- **Novas lojas e cidades estruturadas:** revise nome, slug `/r/:slug`, **Cidade IBGE (`cityId`)**, cidades atendidas (`servedCityIds`), WhatsApp e endereço. Toda loja nova inicia com **30 dias grátis** (configurável) e todos os módulos liberados (sem travas por plano). Lojas sem cidade estruturada geram alerta automático no topo de **Lojas** (com ação de migração em 1 clique) e não aparecem no marketplace até correção.
+- **Filtro por cidade e Lista de espera:** filtre os indicadores da **Visão Geral** e a listagem de **Lojas** por cidade. Em `/master → Marketplace`, ative ou pause cidades pelo código IBGE (`activeCityIds`), configure banners segmentados por cidade e acompanhe os interessados cadastrados via **Lista de espera** (`/cityInterestLeads`, com consentimento LGPD) para liberar novas praças em 1 clique.
+- **Entregadores da plataforma:** aprove ou bloqueie entregadores freelancers em `/master → Entregadores`. Somente entregadores com status `APROVADO` entram na fila FIFO; cadastros `PENDENTE` visualizam apenas a tela neutra de análise.
 
 ---
 

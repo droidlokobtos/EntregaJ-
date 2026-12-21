@@ -8,9 +8,9 @@ Guia prático para donos, gerentes, atendentes e equipe de cozinha operarem sua 
 Ao entrar em `/painel`, siga o checklist de 5 etapas no topo da tela:
 1. **Personalizar aparência:** envie sua logo, banner de capa, escolha a cor principal (o sistema valida contraste automático) e defina seu nome de exibição.
 2. **Montar o cardápio:** crie categorias (ex.: *Burgers*, *Bebidas*, *Sobremesas*) e cadastre seus produtos com foto, preço, preço promocional, variações (ex.: P/M/G) e complementos (mínimo/máximo).
-3. **Configurar entrega e horários:** defina horários de funcionamento por dia da semana, pedido mínimo, tempo estimado e taxa de entrega (fixa, por bairro ou por distância em km).
+3. **Configurar cidade, entrega e horários:** selecione obrigatoriamente a **Cidade principal (lista IBGE)** da loja (e cidades vizinhas atendidas, se houver) em **Entrega e Horários**. Lojas sem cidade estruturada ficam ocultas do marketplace até a configuração. Defina também horários de funcionamento, pedido mínimo, tempo estimado e taxa de entrega (fixa, por bairro ou por distância em km).
 4. **Cadastrar chave Pix manual:** informe sua chave Pix, nome do titular e cidade. Escolha também o prazo para recebimento do comprovante e se pedidos Pix só vão para a cozinha após confirmação.
-5. **Convidar sua equipe:** cadastre gerentes, atendentes e cozinha em **Equipe**, cada um com as permissões exatas do cargo.
+5. **Convidar sua equipe e alternar modos:** cadastre gerentes, atendentes e cozinha em **Equipe**, cada um com as permissões exatas do cargo. Quando quiser fazer um pedido pessoal como cliente, utilize o botão **Modo cliente** no topo do painel — toda interface administrativa ficará oculta até você retornar ao modo de gestão.
 
 ---
 

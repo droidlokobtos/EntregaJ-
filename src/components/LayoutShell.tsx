@@ -1,16 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Bike,
+  Briefcase,
   Compass,
   HelpCircle,
   ShieldCheck,
+  ShoppingBag,
   Store,
+  Ticket,
   UserCircle2,
 } from 'lucide-react';
+import { CitySelectorModal } from './CitySelector';
 import { PWAInstallButton, PWALifecycleOverlays } from './PWAManager';
 import { useAuth } from '../contexts/AuthContext';
+import { useCity } from '../contexts/CityContext';
+import { resolveActiveCityIds } from '../lib/cities';
+import { getDevE2EData } from '../lib/e2eHarness';
 import { getPlatformGlobalConfig } from '../lib/platformMasterService';
 import { PlatformGlobalConfig } from '../types/domain';
 
@@ -18,7 +25,29 @@ const COOKIE_PREF_KEY = 'entregaja_lgpd_cookie_consent_v1';
 
 export function LayoutShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  const { firebaseUser, profile, guestSession, isMaster } = useAuth();
+  const navigate = useNavigate();
+  const {
+    firebaseUser,
+    profile,
+    guestSession,
+    isMaster,
+    hasStoreAccess,
+    isApprovedCourier,
+    hasAnyManagementRole,
+    hasPermission,
+    viewMode,
+    setViewMode,
+  } = useAuth();
+  const {
+    selectedCity,
+    setSelectedCity,
+    selectorOpen,
+    setSelectorOpen,
+    detectCityByGeolocation,
+    geoBusy,
+    geoError,
+  } = useCity();
+
   const [globalCfg, setGlobalCfg] = useState<PlatformGlobalConfig | null>(null);
   const [showCookieBanner, setShowCookieBanner] = useState<boolean>(() => {
     try {
@@ -29,8 +58,15 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
+    const devData = getDevE2EData();
+    if (devData?.platformConfig) {
+      setGlobalCfg(devData.platformConfig);
+      return;
+    }
     void getPlatformGlobalConfig().then(setGlobalCfg);
   }, []);
+
+  const activeCityIds = useMemo(() => resolveActiveCityIds(globalCfg), [globalCfg]);
 
   const handleCookieDecision = (allowAnalytics: boolean) => {
     try {
@@ -49,20 +85,26 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
     setShowCookieBanner(false);
   };
 
+  // STRICT RULE 2: Pure customers and staff in "Modo cliente" NEVER see store/kitchen/courier/master UI
+  const showManagementNav = hasAnyManagementRole && viewMode === 'staff';
+
   const navLinks = [
     { to: '/', label: 'Explorar' },
     { to: '/carteira', label: 'Cupons' },
-    { to: '/painel', label: 'Painel Loja' },
-    { to: '/cozinha', label: 'Cozinha' },
-    { to: '/entregador', label: 'Entregador' },
-    ...(isMaster ? [{ to: '/master', label: 'Master' }] : []),
+    ...(showManagementNav && hasStoreAccess ? [{ to: '/painel', label: 'Painel Loja' }] : []),
+    ...(showManagementNav && hasStoreAccess && hasPermission('viewOrders')
+      ? [{ to: '/cozinha', label: 'Cozinha' }]
+      : []),
+    ...(showManagementNav && isApprovedCourier ? [{ to: '/entregador', label: 'Entregador' }] : []),
+    ...(showManagementNav && isMaster ? [{ to: '/master', label: 'Master' }] : []),
   ];
 
-  const accountLabel = firebaseUser
-    ? profile?.displayName?.split(' ')[0] || 'Conta'
-    : guestSession
-      ? guestSession.name.split(' ')[0]
-      : 'Entrar';
+  const accountLabel =
+    firebaseUser && !firebaseUser.isAnonymous
+      ? profile?.displayName?.split(' ')[0] || 'Conta'
+      : guestSession
+        ? guestSession.name.split(' ')[0]
+        : 'Entrar';
 
   const maintenanceActive = Boolean(globalCfg?.maintenanceMode);
 
@@ -72,10 +114,91 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith('/cozinha') ||
     pathname.startsWith('/master');
 
+  const handleToggleWorkspaceMode = () => {
+    if (viewMode === 'staff') {
+      setViewMode('customer');
+      if (
+        pathname.startsWith('/painel') ||
+        pathname.startsWith('/cozinha') ||
+        pathname.startsWith('/master') ||
+        pathname.startsWith('/entregador')
+      ) {
+        navigate('/', { replace: true });
+      }
+    } else {
+      setViewMode('staff');
+    }
+  };
+
+  // Build mobile bottom tabs strictly according to verified role & viewMode
+  const mobileNavItems = showManagementNav
+    ? [
+        { to: '/', label: 'Explorar', icon: Compass, match: pathname === '/' },
+        ...(hasStoreAccess
+          ? [
+              {
+                to: '/painel',
+                label: 'Loja',
+                icon: Store,
+                match: pathname.startsWith('/painel'),
+              },
+            ]
+          : []),
+        ...(isApprovedCourier
+          ? [
+              {
+                to: '/entregador',
+                label: 'Entregador',
+                icon: Bike,
+                match: pathname.startsWith('/entregador'),
+              },
+            ]
+          : []),
+        ...(isMaster
+          ? [
+              {
+                to: '/master',
+                label: 'Master',
+                icon: ShieldCheck,
+                match: pathname.startsWith('/master'),
+              },
+            ]
+          : []),
+        { to: '/entrar', label: 'Conta', icon: UserCircle2, match: pathname.startsWith('/entrar') },
+      ]
+    : [
+        { to: '/', label: 'Explorar', icon: Compass, match: pathname === '/' },
+        { to: '/carteira', label: 'Cupons', icon: Ticket, match: pathname.startsWith('/carteira') },
+        { to: '/ajuda', label: 'Ajuda', icon: HelpCircle, match: pathname.startsWith('/ajuda') },
+        { to: '/entrar', label: 'Conta', icon: UserCircle2, match: pathname.startsWith('/entrar') },
+      ];
+
+  const mobileGridCols =
+    mobileNavItems.length === 5
+      ? 'grid-cols-5'
+      : mobileNavItems.length === 3
+        ? 'grid-cols-3'
+        : 'grid-cols-4';
+
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#FAFAF8] dark:bg-stone-950 text-stone-900 dark:text-stone-100">
       {/* PWA Offline, Update & Install Overlays */}
       <PWALifecycleOverlays />
+
+      {/* Global City Selector Modal */}
+      <CitySelectorModal
+        open={selectorOpen}
+        onClose={() => setSelectorOpen(false)}
+        selectedCity={selectedCity}
+        activeCityIds={activeCityIds}
+        geoBusy={geoBusy}
+        geoError={geoError}
+        onSelectCity={(city) => {
+          setSelectedCity(city);
+          setSelectorOpen(false);
+        }}
+        onUseGeolocation={detectCityByGeolocation}
+      />
 
       {/* Global Maintenance Banner */}
       {maintenanceActive && (
@@ -84,7 +207,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
           <span>
             {globalCfg?.maintenanceMessage ||
               'Plataforma em manutenção programada. Algumas operações podem estar indisponíveis.'}
-            {isMaster ? ' (Modo Master ativo)' : ''}
+            {showManagementNav && isMaster ? ' (Modo Master ativo)' : ''}
           </span>
         </div>
       )}
@@ -123,6 +246,35 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            {hasAnyManagementRole && (
+              <button
+                type="button"
+                data-testid="workspace-mode-toggle"
+                onClick={handleToggleWorkspaceMode}
+                title={
+                  viewMode === 'staff'
+                    ? 'Alternar para Modo cliente (ocultar gestão)'
+                    : 'Voltar ao modo gestão'
+                }
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  viewMode === 'customer'
+                    ? 'border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:border-[#EA1D2C]'
+                    : 'border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-[#EA1D2C]'
+                }`}
+              >
+                {viewMode === 'staff' ? (
+                  <>
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    Modo cliente
+                  </>
+                ) : (
+                  <>
+                    <Briefcase className="w-3.5 h-3.5" />
+                    Voltar à gestão
+                  </>
+                )}
+              </button>
+            )}
             <PWAInstallButton compact />
             <Link
               to="/ajuda"
@@ -175,10 +327,10 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Desktop Footer */}
+      {/* Desktop Footer (Master link strictly visible ONLY to verified Master in staff mode) */}
       <footer className="no-print hidden md:block border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 py-6">
         <div className="max-w-7xl mx-auto px-6 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
-          <span>EntregaJá · Plataforma multi-estabelecimento de delivery</span>
+          <span>EntregaJá · Delivery local na sua cidade</span>
           <div className="flex items-center gap-6">
             <Link to="/ajuda" className="hover:text-stone-900 dark:hover:text-stone-100">
               Central de Ajuda
@@ -186,67 +338,37 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
             <Link to="/privacidade" className="hover:text-stone-900 dark:hover:text-stone-100">
               Privacidade e LGPD
             </Link>
-            <Link to="/master" className="hover:text-stone-900 dark:hover:text-stone-100">
-              Administração Master
-            </Link>
+            {showManagementNav && isMaster && (
+              <Link to="/master" className="hover:text-stone-900 dark:hover:text-stone-100">
+                Administração Master
+              </Link>
+            )}
           </div>
         </div>
       </footer>
 
-      {/* Mobile Fixed Bottom Tab Bar (hidden inside panels/KDS/entregador which own their mobile nav) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       {!hideGlobalMobileNav && (
         <nav
           aria-label="Navegação principal"
           className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 pb-safe"
         >
-          <div className={`grid ${isMaster ? 'grid-cols-5' : 'grid-cols-4'} h-16 mobile-landscape-compact-bar items-center`}>
-            <Link
-              to="/"
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                pathname === '/' ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
-              }`}
-            >
-              <Compass className="w-5 h-5" />
-              <span className="text-[11px] font-medium whitespace-nowrap">Explorar</span>
-            </Link>
-            <Link
-              to="/painel"
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                pathname.startsWith('/painel') ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
-              }`}
-            >
-              <Store className="w-5 h-5" />
-              <span className="text-[11px] font-medium whitespace-nowrap">Loja</span>
-            </Link>
-            <Link
-              to="/entregador"
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                pathname.startsWith('/entregador') ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
-              }`}
-            >
-              <Bike className="w-5 h-5" />
-              <span className="text-[11px] font-medium whitespace-nowrap">Entregador</span>
-            </Link>
-            {isMaster && (
-              <Link
-                to="/master"
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                  pathname.startsWith('/master') ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
-                }`}
-              >
-                <ShieldCheck className="w-5 h-5" />
-                <span className="text-[11px] font-medium whitespace-nowrap">Master</span>
-              </Link>
-            )}
-            <Link
-              to="/entrar"
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                pathname.startsWith('/entrar') ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
-              }`}
-            >
-              <UserCircle2 className="w-5 h-5" />
-              <span className="text-[11px] font-medium whitespace-nowrap">Conta</span>
-            </Link>
+          <div className={`grid ${mobileGridCols} h-16 mobile-landscape-compact-bar items-center`}>
+            {mobileNavItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-1 ${
+                    item.match ? 'text-[#EA1D2C]' : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
+                </Link>
+              );
+            })}
           </div>
         </nav>
       )}

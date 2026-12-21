@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
-import { ArrowRight, Check, Copy, Sparkles, Tag, Ticket, Wallet } from 'lucide-react';
+import { ArrowRight, Check, Copy, MapPin, Sparkles, Tag, Ticket, Wallet } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useCity } from '../contexts/CityContext';
+import { isCityActiveInPlatform, isStoreMissingCity } from '../lib/cities';
 import { listAvailableActiveCoupons, listCustomerCouponUsages } from '../lib/couponService';
+import { getDevE2EData } from '../lib/e2eHarness';
 import { db } from '../lib/firebase';
 import { formatCentsBRL, reaisToCents } from '../lib/money';
+import { getPlatformGlobalConfig } from '../lib/platformMasterService';
 import { Coupon, CouponUsageRecord, Order, Store } from '../types/domain';
 
 function describeCouponBenefit(c: Coupon): string {
@@ -24,6 +28,7 @@ function describeCouponBenefit(c: Coupon): string {
 
 export function CustomerWalletPage() {
   const { firebaseUser, guestSession } = useAuth();
+  const { selectedCity, setSelectorOpen } = useCity();
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
   const [usages, setUsages] = useState<CouponUsageRecord[]>([]);
@@ -37,14 +42,53 @@ export function CustomerWalletPage() {
     async function load() {
       setLoading(true);
       try {
-        const [activeCoupons, storesSnap] = await Promise.all([
-          listAvailableActiveCoupons(),
-          getDocs(query(collection(db, 'stores'), where('status', '==', 'active'), limit(50))),
-        ]);
+        const devFixture = getDevE2EData();
+        const gCfg = devFixture?.platformConfig || (await getPlatformGlobalConfig());
+        const cityReleased = isCityActiveInPlatform(selectedCity.cityId, gCfg);
+
+        let cityStores: Store[] = [];
+        if (cityReleased) {
+          if (devFixture?.stores) {
+            cityStores = devFixture.stores.filter(
+              (s) =>
+                s.status === 'active' &&
+                s.subscriptionStatus !== 'blocked' &&
+                !isStoreMissingCity(s) &&
+                Array.isArray(s.servedCityIds) &&
+                s.servedCityIds.includes(selectedCity.cityId)
+            );
+          } else {
+            const storesSnap = await getDocs(
+              query(
+                collection(db, 'stores'),
+                where('status', '==', 'active'),
+                where('servedCityIds', 'array-contains', selectedCity.cityId),
+                limit(50)
+              )
+            );
+            cityStores = storesSnap.docs
+              .map((d) => d.data() as Store)
+              .filter((s) => s.subscriptionStatus !== 'blocked' && !isStoreMissingCity(s));
+          }
+        }
+
+        const activeCoupons =
+          cityStores.length > 0 ? await listAvailableActiveCoupons().catch(() => []) : [];
+        const cityStoreIds = new Set(cityStores.map((s) => s.id));
+        const cityScopedCoupons = activeCoupons.filter((c) => {
+          if (c.scope === 'store') {
+            return Boolean(c.storeId && cityStoreIds.has(c.storeId));
+          }
+          if (Array.isArray(c.participatingStoreIds) && c.participatingStoreIds.length > 0) {
+            return c.participatingStoreIds.some((id) => cityStoreIds.has(id));
+          }
+          return cityStores.length > 0;
+        });
 
         if (active) {
-          setCoupons(activeCoupons);
-          setStores(storesSnap.docs.map((d) => d.data() as Store));
+          setCoupons(cityScopedCoupons);
+          setStores(cityStores);
+          setStoreFilter('all');
         }
 
         if (firebaseUser) {
@@ -74,7 +118,7 @@ export function CustomerWalletPage() {
     return () => {
       active = false;
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, selectedCity.cityId]);
 
   const storeById = useMemo(() => {
     const map = new Map<string, Store>();
@@ -113,16 +157,27 @@ export function CustomerWalletPage() {
       {/* Header + Savings Summary */}
       <div className="grid sm:grid-cols-3 gap-4 items-stretch">
         <div className="sm:col-span-2 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 flex flex-col justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-[#EA1D2C]">
-            <Wallet className="w-5 h-5" />
-            <span className="text-xs font-bold uppercase tracking-wider">Carteira do Cliente</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-[#EA1D2C]">
+              <Wallet className="w-5 h-5" />
+              <span className="text-xs font-bold uppercase tracking-wider">Carteira do Cliente</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectorOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-xs font-semibold hover:border-[#EA1D2C]"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#EA1D2C]" />
+              {selectedCity.city} - {selectedCity.state}
+              <span className="text-[#EA1D2C] font-bold">· Trocar</span>
+            </button>
           </div>
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold">
               Seus Cupons & Economia
             </h1>
             <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">
-              Copie códigos ativos das lojas ou campanhas da plataforma para aplicar no checkout.
+              Mostrando cupons ativos para lojas que atendem <strong>{selectedCity.city} - {selectedCity.state}</strong>.
             </p>
           </div>
         </div>
@@ -137,9 +192,9 @@ export function CustomerWalletPage() {
               {formatCentsBRL(totalSavedCents)}
             </p>
             <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 mt-1">
-              {firebaseUser
+              {firebaseUser && !firebaseUser.isAnonymous
                 ? `${customerOrders.filter((o) => o.status !== 'CANCELADO' && (o.discount > 0 || (o.financialSnapshot?.totalDiscountCents ?? 0) > 0)).length} pedido(s) com desconto`
-                : guestSession
+                : guestSession || firebaseUser?.isAnonymous
                   ? 'Entre com Google/SMS para consolidar seu histórico'
                   : 'Faça login para acompanhar todo seu histórico'}
             </p>
@@ -151,14 +206,14 @@ export function CustomerWalletPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-lg font-bold flex items-center gap-2">
           <Ticket className="w-5 h-5 text-[#EA1D2C]" />
-          Cupons Disponíveis Agora ({filteredCoupons.length})
+          Cupons Disponíveis em {selectedCity.city} ({filteredCoupons.length})
         </h2>
         <select
           value={storeFilter}
           onChange={(e) => setStoreFilter(e.target.value)}
           className="max-md:w-full px-3.5 py-2 min-h-[40px] max-md:min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-semibold"
         >
-          <option value="all">Todas as lojas e plataforma</option>
+          <option value="all">Todas as lojas da cidade e plataforma</option>
           <option value="platform">Somente campanhas da plataforma</option>
           {stores.map((s) => (
             <option key={s.id} value={s.id}>
