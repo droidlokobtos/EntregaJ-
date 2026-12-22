@@ -11,7 +11,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import { calculateDeliveryFee, calculateDistanceKm, isStoreCurrentlyOpen } from './deliveryCalc';
+import {
+  calculateDeliveryFee,
+  calculateDistanceKm,
+  isStoreCurrentlyOpen,
+} from './deliveryCalc';
 import {
   countCustomerOrdersForStore,
   findCouponByCodeForStore,
@@ -977,21 +981,47 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
               );
             }
           }
-          const deliveryCalc = calculateDeliveryFee(store, normalizedAddress);
+          const hasCoords =
+            typeof store.lat === 'number' &&
+            typeof store.lng === 'number' &&
+            typeof normalizedAddress.lat === 'number' &&
+            typeof normalizedAddress.lng === 'number';
+          const routeDistanceKm =
+            hasCoords && store.distanceMode === 'route'
+              ? roundCurrency(
+                  calculateDistanceKm(
+                    store.lat!,
+                    store.lng!,
+                    normalizedAddress.lat!,
+                    normalizedAddress.lng!
+                  ) * 1.25
+                )
+              : undefined;
+          const deliveryCalc = calculateDeliveryFee(store, normalizedAddress, {
+            ...(routeDistanceKm !== undefined ? { routeDistanceKm } : {}),
+          });
           if (!deliveryCalc.allowed) {
             throw new Error(deliveryCalc.reason || 'Endereço fora da área de entrega.');
           }
           deliveryFeeCents = reaisToCents(deliveryCalc.fee);
+          if (typeof deliveryCalc.distanceKm === 'number') {
+            distanceKm = roundCurrency(deliveryCalc.distanceKm);
+          }
         }
         if (
+          distanceKm === undefined &&
           typeof store.lat === 'number' &&
           typeof store.lng === 'number' &&
           typeof input.address.lat === 'number' &&
           typeof input.address.lng === 'number'
         ) {
-          distanceKm = roundCurrency(
-            calculateDistanceKm(store.lat, store.lng, input.address.lat, input.address.lng)
+          const baseDist = calculateDistanceKm(
+            store.lat,
+            store.lng,
+            input.address.lat,
+            input.address.lng
           );
+          distanceKm = roundCurrency(store.distanceMode === 'route' ? baseDist * 1.25 : baseDist);
         }
         deliverySummary = `${input.address.neighborhood} · ${input.address.city || store.city || ''}`
           .trim()
@@ -1240,6 +1270,60 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
   } catch (err) {
     const commitPath =
       lastTxWritePlan.map((w) => `${w.operation}:${w.path}`).join(' | ') || `orders/*`;
+    let autoProbeSummary:
+      | {
+          stepId: string;
+          path: string;
+          operation: DiagnosticOperation;
+          status: 'PERMITIDO' | 'NEGADO' | 'IGNORADO';
+          errorCode: string;
+        }[]
+      | undefined;
+
+    if (
+      import.meta.env.DEV &&
+      isPermissionDeniedError(err) &&
+      lastDevReplayContext &&
+      actorRole === 'MASTER'
+    ) {
+      try {
+        const { runOrderRuleDiagnostics } = await import('./orderDiagnosticService');
+        const probeReport = await runOrderRuleDiagnostics({
+          context: lastDevReplayContext,
+          isMaster: true,
+          role: actorRole,
+          callRulesTestApi: false,
+        });
+        autoProbeSummary = probeReport.rows.map((r) => ({
+          stepId: r.stepId,
+          path: r.path,
+          operation: r.operation,
+          status: r.status,
+          errorCode: r.errorCode,
+        }));
+        const op = lastDevReplayContext.orderPayload;
+        const firstItem = Array.isArray(op.items) && op.items.length > 0
+          ? (op.items[0] as Record<string, unknown>)
+          : undefined;
+        console.error('[CheckoutDebug][ISOLATED_DIAG]', {
+          storeId: probeReport.storeId,
+          source: probeReport.orderSource,
+          uid: probeReport.uid,
+          emailVerified: probeReport.emailVerified,
+          storeSlug: typeof op.storeSlug === 'string' ? op.storeSlug : null,
+          storeWhatsappLen: typeof op.storeWhatsapp === 'string' ? op.storeWhatsapp.length : null,
+          item0Id: typeof firstItem?.productId === 'string' ? firstItem.productId : null,
+          item0UnitPrice: typeof firstItem?.unitPrice === 'number' ? firstItem.unitPrice : null,
+          subtotal: typeof op.subtotal === 'number' ? op.subtotal : null,
+          total: typeof op.total === 'number' ? op.total : null,
+          steps: autoProbeSummary.map((s) => `${s.stepId}:${s.status}(${s.errorCode})`),
+          cleanupRemoved: probeReport.cleanup.removed.length,
+        });
+      } catch {
+        // Ignore secondary diagnostic probe failure
+      }
+    }
+
     logCheckoutDev('error', {
       step: 'tx_commit_order',
       operation: 'transaction',
@@ -1261,6 +1345,9 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
         : {}),
       error: err,
     });
+    if (autoProbeSummary) {
+      diag.autoProbeSummary = autoProbeSummary;
+    }
     throw attachPermissionDiagnostic(err, diag);
   }
 

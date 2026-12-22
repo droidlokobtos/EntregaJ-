@@ -57,6 +57,9 @@ export const DEFAULT_PLATFORM_GLOBAL_CONFIG: PlatformGlobalConfig = {
   marketplaceDefaultSort: 'featured',
   servedCities: ['São Paulo', 'Campinas', 'Belo Horizonte', 'Guarulhos', 'Osasco'],
   activeCityIds: ['3550308', '3509502', '3106200', '3518800', '3534401'],
+  defaultStoreRadiusKm: 15,
+  absoluteMaxRadiusKm: 30,
+  allowRadiusBeyondCityLimits: true,
 };
 
 export interface ResolvedStoreMonthlyCharge {

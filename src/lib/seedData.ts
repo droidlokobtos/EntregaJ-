@@ -29,6 +29,7 @@ import {
   Store,
 } from '../types/domain';
 import { DEFAULT_WHATSAPP_TEMPLATE } from './whatsapp';
+import { DEFAULT_PLATFORM_CITIES } from './cities';
 
 export interface SeedResult {
   storesCreated: number;
@@ -37,6 +38,7 @@ export interface SeedResult {
   categoriesCreated: number;
   productsCreated: number;
   ordersCreated: number;
+  citiesCreated?: number;
   fase5Seeded?: boolean;
   fase6Seeded?: boolean;
 }
@@ -543,6 +545,52 @@ export async function seedDemoPlatformData(
   let storesCreated = 0;
   let staffCreated = 0;
   let couriersCreated = 0;
+  let citiesCreated = 0;
+
+  // Seed platform cities + sample waitlist leads when Master runs seed (idempotent)
+  if (isMasterUser) {
+    try {
+      const citySentinel = await getDoc(doc(db, 'cities', '3550308'));
+      if (!citySentinel.exists()) {
+        const cityBatch = writeBatch(db);
+        for (const city of DEFAULT_PLATFORM_CITIES) {
+          cityBatch.set(doc(db, 'cities', city.id), {
+            ...city,
+            updatedByUid: actorUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        // Sample waitlist leads for Curitiba (EM_BREVE) with explicit LGPD consent
+        cityBatch.set(doc(db, 'cityInterestLeads', 'lead-demo-curitiba-1'), {
+          id: 'lead-demo-curitiba-1',
+          cityId: '4106902',
+          city: 'Curitiba',
+          state: 'PR',
+          name: 'Beatriz Nogueira',
+          contact: '(41) 99876-1234',
+          lgpdConsent: true,
+          optedOut: false,
+          createdAt: serverTimestamp(),
+        });
+        cityBatch.set(doc(db, 'cityInterestLeads', 'lead-demo-curitiba-2'), {
+          id: 'lead-demo-curitiba-2',
+          cityId: '4106902',
+          city: 'Curitiba',
+          state: 'PR',
+          name: 'Pizzaria Batel Artesanal',
+          contact: '(41) 99123-4567',
+          lgpdConsent: true,
+          optedOut: false,
+          createdAt: serverTimestamp(),
+        });
+        await cityBatch.commit();
+        citiesCreated = DEFAULT_PLATFORM_CITIES.length;
+      }
+    } catch (err) {
+      console.warn('Seed de cidades/lista de espera parcial:', err);
+    }
+  }
 
   if (!existingStoreSnap.exists()) {
     const demoStores = [
@@ -596,6 +644,9 @@ export async function seedDemoPlatformData(
         address: 'Rua Augusta, 1420 - Consolação',
         lat: -23.5558,
         lng: -46.6586,
+        radiusKm: 12,
+        maxAllowedRadiusKm: 15,
+        distanceMode: 'straight_line' as const,
         operatingHours: DEFAULT_HOURS,
         paymentConfig: {
           pixEnabled: true,
@@ -689,6 +740,9 @@ export async function seedDemoPlatformData(
         address: 'Av. Júlio de Mesquita, 510 - Cambuí',
         lat: -22.8975,
         lng: -47.0537,
+        radiusKm: 10,
+        maxAllowedRadiusKm: 15,
+        distanceMode: 'straight_line' as const,
         operatingHours: DEFAULT_HOURS,
         paymentConfig: {
           pixEnabled: true,
@@ -771,6 +825,9 @@ export async function seedDemoPlatformData(
         address: 'Rua Fernandes Tourinho, 880 - Savassi',
         lat: -19.9367,
         lng: -43.9347,
+        radiusKm: 8,
+        maxAllowedRadiusKm: 12,
+        distanceMode: 'straight_line' as const,
         operatingHours: DEFAULT_HOURS,
         paymentConfig: {
           pixEnabled: true,
@@ -786,14 +843,14 @@ export async function seedDemoPlatformData(
         },
         deliveryConfig: {
           mode: 'radius' as const,
-          maxRadiusKm: 10,
+          maxRadiusKm: 8,
           neighborhoods: [
             { id: 'nb-k1', neighborhood: 'Pinheiros', fee: 7.0, active: true },
             { id: 'nb-k2', neighborhood: 'Vila Madalena', fee: 8.9, active: true },
           ],
           distanceTiers: [
             { id: 'tier-k1', upToKm: 4, fee: 7.9 },
-            { id: 'tier-k2', upToKm: 10, fee: 12.9 },
+            { id: 'tier-k2', upToKm: 8, fee: 12.9 },
           ],
           pickupEnabled: true,
         },
@@ -852,6 +909,9 @@ export async function seedDemoPlatformData(
         address: 'Rua Harmonia, 310 - Vila Madalena',
         lat: -23.5535,
         lng: -46.6902,
+        radiusKm: 5,
+        maxAllowedRadiusKm: 15,
+        distanceMode: 'straight_line' as const,
         operatingHours: DEFAULT_HOURS,
         paymentConfig: {
           pixEnabled: true,
@@ -867,12 +927,12 @@ export async function seedDemoPlatformData(
         },
         deliveryConfig: {
           mode: 'neighborhoods' as const,
-          maxRadiusKm: 8,
+          maxRadiusKm: 5,
           neighborhoods: [
             { id: 'nb-dv1', neighborhood: 'Vila Madalena', fee: 6.5, active: true },
             { id: 'nb-dv2', neighborhood: 'Pinheiros', fee: 7.5, active: true },
           ],
-          distanceTiers: [{ id: 'tier-dv1', upToKm: 8, fee: 7.5 }],
+          distanceTiers: [{ id: 'tier-dv1', upToKm: 5, fee: 7.5 }],
           pickupEnabled: true,
         },
         kitchenConfig: {
@@ -1012,6 +1072,7 @@ export async function seedDemoPlatformData(
         manageCoupons: false,
         manageCouriers: false,
         editStoreTheme: false,
+        editDeliveryArea: false,
         confirmPayments: false,
       },
       active: true,
@@ -2458,6 +2519,7 @@ export async function seedDemoPlatformData(
     categoriesCreated,
     productsCreated,
     ordersCreated,
+    citiesCreated,
     fase5Seeded,
     fase6Seeded,
   };

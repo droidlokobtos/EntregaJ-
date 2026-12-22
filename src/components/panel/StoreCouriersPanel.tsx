@@ -361,7 +361,9 @@ export function StoreCouriersPanel({ store, onStoreUpdated }: StoreCouriersPanel
           affiliationType: courier.affiliationType,
           ...(courier.storeId ? { storeId: courier.storeId } : {}),
           registrationStatus: nextReg,
-          ...(approved ? {} : { status: 'OFFLINE' }),
+          status: approved ? courier.status || 'OFFLINE' : 'OFFLINE',
+          queueSince: Number(courier.queueSince || 0),
+          lastHeartbeatAt: Number(courier.lastHeartbeatAt || 0),
           updatedAt: serverTimestamp(),
         },
         { merge: true }

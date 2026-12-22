@@ -106,6 +106,11 @@ export function getAvailableScheduleSlots(store: Store): { value: string; label:
   return slots;
 }
 
+export const MIN_STORE_RADIUS_KM = 0.5;
+export const DEFAULT_MIGRATED_RADIUS_KM = 5;
+export const DEFAULT_CITY_MAX_RADIUS_KM = 15;
+export const HARD_PLATFORM_MAX_RADIUS_KM = 50;
+
 export function calculateDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -120,22 +125,221 @@ export function calculateDistanceKm(lat1: number, lng1: number, lat2: number, ln
   return Math.round(R * c * 100) / 100;
 }
 
+/**
+ * Resolves the authoritative delivery radius (km) for a store.
+ * Prefers explicit `store.radiusKm`, falling back to `deliveryConfig.maxRadiusKm` or 15 km for unmigrated stores.
+ */
+export function resolveEffectiveStoreRadiusKm(
+  store: Pick<Store, 'radiusKm' | 'deliveryConfig'>
+): number {
+  if (typeof store.radiusKm === 'number' && Number.isFinite(store.radiusKm) && store.radiusKm > 0) {
+    return Math.round(store.radiusKm * 10) / 10;
+  }
+  const cfgMax = store.deliveryConfig?.maxRadiusKm;
+  if (typeof cfgMax === 'number' && Number.isFinite(cfgMax) && cfgMax > 0) {
+    return Math.round(cfgMax * 10) / 10;
+  }
+  return DEFAULT_CITY_MAX_RADIUS_KM;
+}
+
+/**
+ * Validates a store's desired radius against minimum (0.5 km), city maxRadiusKm, and platform absolute ceiling.
+ */
+export function validateStoreRadiusAgainstLimits(
+  radiusKm: number,
+  cityMaxRadiusKm?: number,
+  globalAbsoluteMaxKm?: number,
+  storeOverrideMaxKm?: number
+): { valid: boolean; effectiveMaxKm: number; error?: string } {
+  const cityCap =
+    typeof cityMaxRadiusKm === 'number' && cityMaxRadiusKm >= MIN_STORE_RADIUS_KM
+      ? cityMaxRadiusKm
+      : DEFAULT_CITY_MAX_RADIUS_KM;
+  const globalCap =
+    typeof globalAbsoluteMaxKm === 'number' && globalAbsoluteMaxKm >= MIN_STORE_RADIUS_KM
+      ? Math.min(globalAbsoluteMaxKm, HARD_PLATFORM_MAX_RADIUS_KM)
+      : HARD_PLATFORM_MAX_RADIUS_KM;
+  const storeCap =
+    typeof storeOverrideMaxKm === 'number' && storeOverrideMaxKm >= MIN_STORE_RADIUS_KM
+      ? storeOverrideMaxKm
+      : HARD_PLATFORM_MAX_RADIUS_KM;
+  const effectiveMaxKm =
+    Math.round(Math.min(cityCap, globalCap, storeCap, HARD_PLATFORM_MAX_RADIUS_KM) * 10) / 10;
+
+  if (!Number.isFinite(radiusKm) || radiusKm < MIN_STORE_RADIUS_KM) {
+    return {
+      valid: false,
+      effectiveMaxKm,
+      error: `O raio mínimo de entrega é ${MIN_STORE_RADIUS_KM} km.`,
+    };
+  }
+  if (radiusKm > effectiveMaxKm) {
+    return {
+      valid: false,
+      effectiveMaxKm,
+      error: `O raio máximo permitido para esta cidade é ${effectiveMaxKm} km.`,
+    };
+  }
+  return { valid: true, effectiveMaxKm };
+}
+
+export interface TierRevalidationResult {
+  validTiers: Array<{ id: string; upToKm: number; fee: number }>;
+  exceededTiers: Array<{ id: string; upToKm: number; fee: number }>;
+  hasExceeded: boolean;
+  warningMessage?: string;
+}
+
+/**
+ * Revalidates distance tiers whenever the store's coverage radius changes.
+ */
+export function revalidateDistanceTiersForRadius(
+  tiers: Array<{ id: string; upToKm: number; fee: number }> | undefined,
+  radiusKm: number
+): TierRevalidationResult {
+  const list = Array.isArray(tiers) ? tiers : [];
+  const validTiers: Array<{ id: string; upToKm: number; fee: number }> = [];
+  const exceededTiers: Array<{ id: string; upToKm: number; fee: number }> = [];
+
+  for (const tier of list) {
+    if (Number(tier.upToKm) > radiusKm) {
+      exceededTiers.push(tier);
+    } else {
+      validTiers.push(tier);
+    }
+  }
+
+  const hasExceeded = exceededTiers.length > 0;
+  return {
+    validTiers,
+    exceededTiers,
+    hasExceeded,
+    ...(hasExceeded
+      ? {
+          warningMessage: `${exceededTiers.length} faixa(s) de km ultrapassam o raio atual de ${radiusKm} km (${exceededTiers
+            .map((t) => `até ${t.upToKm} km`)
+            .join(', ')}). Ajuste as faixas ou amplie o raio.`,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Computes a safe migrated `radiusKm` for legacy stores that do not have `radiusKm` configured yet,
+ * preserving existing `maxRadiusKm` or highest distance tier (minimum 5 km) so no served address breaks.
+ */
+export function computeMigratedStoreRadiusKm(
+  store: Pick<Store, 'radiusKm' | 'deliveryConfig'>,
+  cityMaxRadiusKm?: number
+): number {
+  const cap =
+    typeof cityMaxRadiusKm === 'number' && cityMaxRadiusKm >= MIN_STORE_RADIUS_KM
+      ? Math.min(cityMaxRadiusKm, HARD_PLATFORM_MAX_RADIUS_KM)
+      : DEFAULT_CITY_MAX_RADIUS_KM;
+
+  const existingMax = Number(store.deliveryConfig?.maxRadiusKm ?? 0);
+  const highestTier = (store.deliveryConfig?.distanceTiers || []).reduce(
+    (max, t) => Math.max(max, Number(t.upToKm || 0)),
+    0
+  );
+  const desired = Math.max(DEFAULT_MIGRATED_RADIUS_KM, existingMax, highestTier);
+  return Math.round(Math.min(cap, Math.max(MIN_STORE_RADIUS_KM, desired)) * 10) / 10;
+}
+
+/**
+ * Deterministic synchronous route-distance approximation (1.25x Haversine) used when DirectionsService
+ * is still resolving or unavailable.
+ */
+export function estimateFallbackRouteKm(
+  originLat: number,
+  originLng: number,
+  destLat: number,
+  destLng: number
+): number {
+  return Math.round(calculateDistanceKm(originLat, originLng, destLat, destLng) * 1.25 * 100) / 100;
+}
+
+/**
+ * Attempts to calculate real driving route distance (km) using Google Maps DirectionsService when loaded.
+ * Returns null gracefully when unavailable so callers fall back to straight-line Haversine.
+ */
+export async function estimateRouteDistanceKm(
+  originLat: number,
+  originLng: number,
+  destLat: number,
+  destLng: number
+): Promise<number | null> {
+  try {
+    const g = (
+      window as unknown as {
+        google?: {
+          maps?: {
+            DirectionsService?: new () => {
+              route: (
+                req: {
+                  origin: { lat: number; lng: number };
+                  destination: { lat: number; lng: number };
+                  travelMode: string;
+                },
+                cb: (
+                  res: { routes?: Array<{ legs?: Array<{ distance?: { value?: number } }> }> } | null,
+                  status: string
+                ) => void
+              ) => void;
+            };
+          };
+        };
+      }
+    ).google;
+
+    if (!g?.maps?.DirectionsService) return null;
+    const svc = new g.maps.DirectionsService();
+    return await new Promise<number | null>((resolve) => {
+      svc.route(
+        {
+          origin: { lat: originLat, lng: originLng },
+          destination: { lat: destLat, lng: destLng },
+          travelMode: 'DRIVING',
+        },
+        (res, status) => {
+          const meters = res?.routes?.[0]?.legs?.[0]?.distance?.value;
+          if (status === 'OK' && typeof meters === 'number' && meters > 0) {
+            resolve(Math.round((meters / 1000) * 100) / 100);
+          } else {
+            resolve(null);
+          }
+        }
+      );
+    });
+  } catch {
+    return null;
+  }
+}
+
 export interface DeliveryCalculationResult {
   allowed: boolean;
   fee: number;
   distanceKm?: number;
+  distanceModeUsed?: 'straight_line' | 'route';
+  maxRadiusKm?: number;
   reason?: string;
 }
 
 export function calculateDeliveryFee(
   store: Store,
-  address: Partial<OrderAddressSnapshot> | null | undefined
+  address: Partial<OrderAddressSnapshot> | null | undefined,
+  options?: { routeDistanceKm?: number | null }
 ): DeliveryCalculationResult {
   if (!address) {
     return { allowed: false, fee: 0, reason: 'Informe o endereço de entrega.' };
   }
 
-  // City coverage enforcement (Rule 1)
+  const pickupHint =
+    store.deliveryConfig?.pickupEnabled !== false
+      ? ' Você pode optar por retirada no balcão.'
+      : '';
+
+  // Rule 1: City coverage enforcement
   if ((store.cityId || store.city) && (address.cityId || address.city)) {
     const servesCity = doesStoreServeCity(store, {
       cityId: address.cityId,
@@ -149,10 +353,6 @@ export function calculateDeliveryFee(
       const targetLocation = address.city
         ? `${address.city}${address.state ? `/${address.state}` : ''}`
         : 'o endereço informado';
-      const pickupHint =
-        store.deliveryConfig?.pickupEnabled !== false
-          ? ' Você pode optar por retirada no balcão.'
-          : '';
       return {
         allowed: false,
         fee: 0,
@@ -163,9 +363,47 @@ export function calculateDeliveryFee(
 
   const config = store.deliveryConfig;
   const baseFee = Number(store.deliveryFeeBase ?? 0);
+  const maxKm = resolveEffectiveStoreRadiusKm(store);
+
+  const hasCoords =
+    typeof store.lat === 'number' &&
+    typeof store.lng === 'number' &&
+    typeof address.lat === 'number' &&
+    typeof address.lng === 'number';
+
+  const useRoute =
+    store.distanceMode === 'route' &&
+    typeof options?.routeDistanceKm === 'number' &&
+    Number.isFinite(options.routeDistanceKm) &&
+    options.routeDistanceKm >= 0;
+
+  const computedDist = hasCoords
+    ? useRoute
+      ? Math.round(options!.routeDistanceKm! * 100) / 100
+      : calculateDistanceKm(store.lat!, store.lng!, address.lat!, address.lng!)
+    : undefined;
+
+  const distanceModeUsed: 'straight_line' | 'route' = useRoute ? 'route' : 'straight_line';
+
+  // Rule 2: Hard coverage radius check applies whenever coordinates are available (including neighborhood mode)
+  if (typeof computedDist === 'number' && computedDist > maxKm) {
+    return {
+      allowed: false,
+      fee: 0,
+      distanceKm: computedDist,
+      distanceModeUsed,
+      maxRadiusKm: maxKm,
+      reason: `Esta loja entrega até ${maxKm} km (seu endereço está a ${computedDist.toFixed(1)} km).${pickupHint}`,
+    };
+  }
 
   if (!config) {
-    return { allowed: true, fee: baseFee };
+    return {
+      allowed: true,
+      fee: baseFee,
+      ...(typeof computedDist === 'number' ? { distanceKm: computedDist, distanceModeUsed } : {}),
+      maxRadiusKm: maxKm,
+    };
   }
 
   if (config.mode === 'neighborhood') {
@@ -175,52 +413,65 @@ export function calculateDeliveryFee(
     }
     const rules = (config.neighborhoods || []).filter((n) => n.active);
     if (rules.length === 0) {
-      return { allowed: true, fee: baseFee };
+      return {
+        allowed: true,
+        fee: baseFee,
+        ...(typeof computedDist === 'number' ? { distanceKm: computedDist, distanceModeUsed } : {}),
+        maxRadiusKm: maxKm,
+      };
     }
     const match = rules.find((n) => n.neighborhood.trim().toLowerCase() === targetNeighborhood);
     if (!match) {
       return {
         allowed: false,
         fee: 0,
-        reason: `O bairro "${address.neighborhood}" está fora da área de entrega desta loja.`,
+        ...(typeof computedDist === 'number' ? { distanceKm: computedDist, distanceModeUsed } : {}),
+        maxRadiusKm: maxKm,
+        reason: `O bairro "${address.neighborhood}" está fora da área de entrega desta loja.${pickupHint}`,
       };
     }
-    return { allowed: true, fee: Number(match.fee) };
+    return {
+      allowed: true,
+      fee: Number(match.fee),
+      ...(typeof computedDist === 'number' ? { distanceKm: computedDist, distanceModeUsed } : {}),
+      maxRadiusKm: maxKm,
+    };
   }
 
   // Radius or Distance Tiers
-  if (
-    typeof store.lat === 'number' &&
-    typeof store.lng === 'number' &&
-    typeof address.lat === 'number' &&
-    typeof address.lng === 'number'
-  ) {
-    const dist = calculateDistanceKm(store.lat, store.lng, address.lat, address.lng);
-    const maxKm = Number(config.maxRadiusKm || 15);
-    if (dist > maxKm) {
-      return {
-        allowed: false,
-        fee: 0,
-        distanceKm: dist,
-        reason: `Endereço a ${dist.toFixed(1)} km da loja (limite máximo: ${maxKm} km).`,
-      };
-    }
-
+  if (typeof computedDist === 'number') {
     if (config.mode === 'distance_tiers' && (config.distanceTiers || []).length > 0) {
-      const sorted = [...config.distanceTiers].sort((a, b) => a.upToKm - b.upToKm);
-      const tier = sorted.find((t) => dist <= t.upToKm);
+      // Only consider tiers within the store's active coverage radius
+      const eligibleTiers = [...config.distanceTiers]
+        .filter((t) => Number(t.upToKm) <= maxKm)
+        .sort((a, b) => a.upToKm - b.upToKm);
+      const tier = eligibleTiers.find((t) => computedDist <= t.upToKm);
       if (!tier) {
         return {
           allowed: false,
           fee: 0,
-          distanceKm: dist,
-          reason: `Distância de ${dist.toFixed(1)} km fora das faixas atendidas pela loja.`,
+          distanceKm: computedDist,
+          distanceModeUsed,
+          maxRadiusKm: maxKm,
+          reason: `Distância de ${computedDist.toFixed(1)} km fora das faixas configuradas dentro do raio de ${maxKm} km.${pickupHint}`,
         };
       }
-      return { allowed: true, fee: Number(tier.fee), distanceKm: dist };
+      return {
+        allowed: true,
+        fee: Number(tier.fee),
+        distanceKm: computedDist,
+        distanceModeUsed,
+        maxRadiusKm: maxKm,
+      };
     }
 
-    return { allowed: true, fee: baseFee, distanceKm: dist };
+    return {
+      allowed: true,
+      fee: baseFee,
+      distanceKm: computedDist,
+      distanceModeUsed,
+      maxRadiusKm: maxKm,
+    };
   }
 
   // Coordinates missing fallback when store uses radius/tiers
@@ -228,9 +479,10 @@ export function calculateDeliveryFee(
     return {
       allowed: false,
       fee: 0,
+      maxRadiusKm: maxKm,
       reason: 'Confirme a localização do seu endereço no mapa para calcular o frete.',
     };
   }
 
-  return { allowed: true, fee: baseFee };
+  return { allowed: true, fee: baseFee, maxRadiusKm: maxKm };
 }

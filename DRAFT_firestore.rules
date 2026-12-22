@@ -18,11 +18,11 @@ service cloud.firestore {
     // PILLAR 3 & 4: Hardened Global Helpers & Zero-Trust Identity Primitives
     // =========================================================================
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidSlug(slug) {
-      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+      return slug is string && slug.matches('^[a-z0-9\\-]{2,80}$');
     }
 
     function incoming() {
@@ -55,15 +55,16 @@ service cloud.firestore {
     }
 
     function isMasterAdminDoc(uid) {
-      let adminDoc = get(/databases/$(database)/documents/admins/$(uid));
-      return adminDoc != null && adminDoc.data != null && (!('active' in adminDoc.data) || adminDoc.data.active == true);
+      let p = /databases/$(database)/documents/admins/$(uid);
+      return exists(p) && (!('active' in get(p).data) || get(p).data.active == true);
     }
 
     function isMaster() {
       return isSignedIn() && (
         (
           'email' in request.auth.token &&
-          request.auth.token.email == 'wesleiwilliamemprego@gmail.com' &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'wesleiwilliamemprego@gmail.com' &&
           'email_verified' in request.auth.token &&
           request.auth.token.email_verified == true
         ) ||
@@ -72,13 +73,12 @@ service cloud.firestore {
     }
 
     function hasMasterPermissionDoc(uid, perm) {
-      let adminDoc = get(/databases/$(database)/documents/admins/$(uid));
-      return adminDoc != null &&
-        adminDoc.data != null &&
-        (!('active' in adminDoc.data) || adminDoc.data.active == true) &&
+      let p = /databases/$(database)/documents/admins/$(uid);
+      return exists(p) &&
+        (!('active' in get(p).data) || get(p).data.active == true) &&
         (
-          !('permissions' in adminDoc.data) ||
-          (adminDoc.data.permissions is map && perm in adminDoc.data.permissions && adminDoc.data.permissions[perm] == true)
+          !('permissions' in get(p).data) ||
+          (get(p).data.permissions is map && perm in get(p).data.permissions && get(p).data.permissions[perm] == true)
         );
     }
 
@@ -86,7 +86,8 @@ service cloud.firestore {
       return isSignedIn() && (
         (
           'email' in request.auth.token &&
-          request.auth.token.email == 'wesleiwilliamemprego@gmail.com' &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'wesleiwilliamemprego@gmail.com' &&
           'email_verified' in request.auth.token &&
           request.auth.token.email_verified == true
         ) ||
@@ -99,8 +100,8 @@ service cloud.firestore {
     }
 
     function isStoreOwnerDoc(storeId) {
-      let storeDoc = get(storePath(storeId));
-      return storeDoc != null && storeDoc.data != null && storeDoc.data.ownerId == request.auth.uid;
+      let p = storePath(storeId);
+      return exists(p) && get(p).data.ownerId == request.auth.uid;
     }
 
     function isStoreOwner(storeId) {
@@ -112,8 +113,8 @@ service cloud.firestore {
     }
 
     function isActiveStaffDoc(storeId) {
-      let staffDoc = get(staffPath(storeId, request.auth.uid));
-      return staffDoc != null && staffDoc.data != null && staffDoc.data.active == true;
+      let p = staffPath(storeId, request.auth.uid);
+      return exists(p) && get(p).data.active == true;
     }
 
     function isActiveStaff(storeId) {
@@ -121,14 +122,13 @@ service cloud.firestore {
     }
 
     function hasActiveStaffPermDoc(storeId, perm) {
-      let staffDoc = get(staffPath(storeId, request.auth.uid));
-      return staffDoc != null &&
-        staffDoc.data != null &&
-        staffDoc.data.active == true &&
-        'permissions' in staffDoc.data &&
-        staffDoc.data.permissions is map &&
-        perm in staffDoc.data.permissions &&
-        staffDoc.data.permissions[perm] == true;
+      let p = staffPath(storeId, request.auth.uid);
+      return exists(p) &&
+        get(p).data.active == true &&
+        'permissions' in get(p).data &&
+        get(p).data.permissions is map &&
+        perm in get(p).data.permissions &&
+        get(p).data.permissions[perm] == true;
     }
 
     function hasStorePermission(storeId, perm) {
@@ -138,14 +138,13 @@ service cloud.firestore {
     }
 
     function hasGranularFinancialPermDoc(storeId, perm) {
-      let staffDoc = get(staffPath(storeId, request.auth.uid));
-      return staffDoc != null &&
-        staffDoc.data != null &&
-        staffDoc.data.active == true &&
-        'permissions' in staffDoc.data &&
-        staffDoc.data.permissions is map && (
-          (perm in staffDoc.data.permissions && staffDoc.data.permissions[perm] == true) ||
-          (!(perm in staffDoc.data.permissions) && 'viewFinancial' in staffDoc.data.permissions && staffDoc.data.permissions.viewFinancial == true)
+      let p = staffPath(storeId, request.auth.uid);
+      return exists(p) &&
+        get(p).data.active == true &&
+        'permissions' in get(p).data &&
+        get(p).data.permissions is map && (
+          (perm in get(p).data.permissions && get(p).data.permissions[perm] == true) ||
+          (!(perm in get(p).data.permissions) && 'viewFinancial' in get(p).data.permissions && get(p).data.permissions.viewFinancial == true)
         );
     }
 
@@ -156,8 +155,8 @@ service cloud.firestore {
     }
 
     function isKitchenOnlyStaffDoc(storeId) {
-      let staffDoc = get(staffPath(storeId, request.auth.uid));
-      return staffDoc != null && staffDoc.data != null && staffDoc.data.active == true && staffDoc.data.role == 'COZINHA';
+      let p = staffPath(storeId, request.auth.uid);
+      return exists(p) && get(p).data.active == true && get(p).data.role == 'COZINHA';
     }
 
     function isKitchenOnlyStaff(storeId) {
@@ -165,13 +164,14 @@ service cloud.firestore {
     }
 
     function isAnyActiveStoreOperatorDoc(uid) {
-      let userDoc = get(/databases/$(database)/documents/users/$(uid));
-      let activeStoreId = userDoc != null && userDoc.data != null && ('activeStoreId' in userDoc.data) ? userDoc.data.activeStoreId : '';
-      return isValidId(activeStoreId) && (
-        hasStorePermission(activeStoreId, 'manageCouriers') ||
-        hasStorePermission(activeStoreId, 'updateOrderStatus') ||
-        hasStorePermission(activeStoreId, 'viewOrders')
-      );
+      let p = /databases/$(database)/documents/users/$(uid);
+      return exists(p) &&
+        'activeStoreId' in get(p).data &&
+        isValidId(get(p).data.activeStoreId) && (
+          hasStorePermission(get(p).data.activeStoreId, 'manageCouriers') ||
+          hasStorePermission(get(p).data.activeStoreId, 'updateOrderStatus') ||
+          hasStorePermission(get(p).data.activeStoreId, 'viewOrders')
+        );
     }
 
     function isAnyActiveStoreOperator() {
@@ -179,12 +179,11 @@ service cloud.firestore {
     }
 
     function isApprovedCourierAccountDoc(uid) {
-      let courierDoc = get(/databases/$(database)/documents/couriers/$(uid));
-      return courierDoc != null &&
-        courierDoc.data != null &&
-        courierDoc.data.approved == true &&
-        courierDoc.data.registrationStatus != 'BLOQUEADO' &&
-        courierDoc.data.registrationStatus != 'REPROVADO';
+      let p = /databases/$(database)/documents/couriers/$(uid);
+      return exists(p) &&
+        get(p).data.approved == true &&
+        get(p).data.registrationStatus != 'BLOQUEADO' &&
+        get(p).data.registrationStatus != 'REPROVADO';
     }
 
     function isApprovedCourierAccount() {
@@ -201,51 +200,42 @@ service cloud.firestore {
         (fromStatus == 'SAIU_PARA_ENTREGA' && toStatus in ['ENTREGUE', 'CANCELADO']);
     }
 
+    function isActiveStoreData(s) {
+      return s.status == 'active' &&
+        (!('subscriptionStatus' in s) || s.subscriptionStatus != 'blocked');
+    }
+
     function isActiveSubscribableStoreDoc(storeId) {
-      let storeDoc = get(storePath(storeId));
-      return storeDoc != null &&
-        storeDoc.data != null &&
-        storeDoc.data.status == 'active' &&
-        (!('subscriptionStatus' in storeDoc.data) || storeDoc.data.subscriptionStatus != 'blocked');
+      let p = storePath(storeId);
+      return exists(p) && isActiveStoreData(get(p).data);
     }
 
     function isActiveSubscribableStore(storeId) {
       return isValidId(storeId) && isActiveSubscribableStoreDoc(storeId);
     }
 
-    function isValidFirstOrderItemPrice(storeId, item) {
-      let prodDoc = get(/databases/$(database)/documents/stores/$(storeId)/products/$(item.productId));
-      let prod = prodDoc != null && prodDoc.data != null ? prodDoc.data : null;
-      let hasVariations = prod != null && ('variations' in prod) && prod.variations is list && prod.variations.size() > 0;
-      let hasPromo = prod != null && ('promoPrice' in prod) && prod.promoPrice is number && prod.promoPrice > 0;
-      let hasAddons = ('addons' in item) && item.addons is list && item.addons.size() > 0;
-      return prod != null &&
-        prod.available == true &&
+    function isValidFirstOrderItemPriceData(prod, item) {
+      let u = item.unitPrice;
+      return prod.available == true && (
+        (prod.price is number && u >= prod.price - 0.01 && u <= prod.price + 0.01) ||
+        ('promoPrice' in prod && prod.promoPrice is number && prod.promoPrice > 0 && u >= prod.promoPrice - 0.01 && u <= prod.promoPrice + 0.01) ||
         (
-          (hasVariations && item.unitPrice >= 0) ||
-          (
-            hasAddons &&
-            (
-              (prod.price is number && item.unitPrice >= prod.price - 0.01) ||
-              (hasPromo && item.unitPrice >= prod.promoPrice - 0.01)
-            )
-          ) ||
-          (
-            prod.price is number &&
-            item.unitPrice >= prod.price - 0.01 &&
-            item.unitPrice <= prod.price + 0.01
-          ) ||
-          (
-            hasPromo &&
-            item.unitPrice >= prod.promoPrice - 0.01 &&
-            item.unitPrice <= prod.promoPrice + 0.01
+          'addons' in item && item.addons is list && item.addons.size() > 0 && (
+            (prod.price is number && u >= prod.price - 0.01) ||
+            ('promoPrice' in prod && prod.promoPrice is number && prod.promoPrice > 0 && u >= prod.promoPrice - 0.01)
           )
-        );
+        ) ||
+        ('variations' in prod && prod.variations is list && prod.variations.size() > 0 && u >= 0)
+      );
+    }
+
+    function isValidFirstOrderItemPrice(storeId, item) {
+      let p = /databases/$(database)/documents/stores/$(storeId)/products/$(item.productId);
+      return exists(p) && isValidFirstOrderItemPriceData(get(p).data, item);
     }
 
     function isValidFirstOrderItem(storeId, item) {
-      return isValidId(storeId) &&
-        item is map &&
+      return item is map &&
         'productId' in item && isValidId(item.productId) &&
         'quantity' in item && item.quantity is number && item.quantity >= 1 && item.quantity <= 99 &&
         'unitPrice' in item && item.unitPrice is number && item.unitPrice >= 0 &&
@@ -265,7 +255,7 @@ service cloud.firestore {
     }
 
     function isValidPhoneHash(hash) {
-      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+      return hash is string && hash.matches('^[a-f0-9]{64}$');
     }
 
     function isValidOrderRateLimit(data, limitId) {
@@ -281,62 +271,91 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function hasValidWebPrivateAndRateLimitsData(priv, uidLim, phoneLim, orderId, phoneHash) {
+      return 'customerPhone' in priv &&
+        priv.customerPhone is string &&
+        computePhoneHashRule(priv.customerPhone) == phoneHash &&
+        uidLim.lastOrderId == orderId &&
+        uidLim.unconfirmedCount <= 3 &&
+        phoneLim.lastOrderId == orderId &&
+        phoneLim.unconfirmedCount <= 3;
+    }
+
     // Verifies atomically that a web order writes /private/customer matching customerPhoneHash
     // AND updates both /orderRateLimits/uid_{uid} and /orderRateLimits/phone_{hash} within the 3/hour cap.
     function hasValidWebPrivateAndRateLimits(orderId, customerId, phoneHash) {
       let uidLimitId = 'uid_' + customerId;
       let phoneLimitId = 'phone_' + phoneHash;
-      let privDoc = getAfter(/databases/$(database)/documents/orders/$(orderId)/private/customer);
-      let uidLimit = getAfter(/databases/$(database)/documents/orderRateLimits/$(uidLimitId));
-      let phoneLimit = getAfter(/databases/$(database)/documents/orderRateLimits/$(phoneLimitId));
-      return privDoc != null &&
-        privDoc.data != null &&
-        'customerPhone' in privDoc.data &&
-        privDoc.data.customerPhone is string &&
-        computePhoneHashRule(privDoc.data.customerPhone) == phoneHash &&
-        uidLimit != null &&
-        uidLimit.data != null &&
-        uidLimit.data.lastOrderId == orderId &&
-        uidLimit.data.unconfirmedCount <= 3 &&
-        phoneLimit != null &&
-        phoneLimit.data != null &&
-        phoneLimit.data.lastOrderId == orderId &&
-        phoneLimit.data.unconfirmedCount <= 3;
+      let privPath = /databases/$(database)/documents/orders/$(orderId)/private/customer;
+      let uidPath = /databases/$(database)/documents/orderRateLimits/$(uidLimitId);
+      let phonePath = /databases/$(database)/documents/orderRateLimits/$(phoneLimitId);
+      return existsAfter(privPath) &&
+        existsAfter(uidPath) &&
+        existsAfter(phonePath) &&
+        hasValidWebPrivateAndRateLimitsData(
+          getAfter(privPath).data,
+          getAfter(uidPath).data,
+          getAfter(phonePath).data,
+          orderId,
+          phoneHash
+        );
+    }
+
+    // Unidirectional DAG binding: orderRateLimits validates against the companion /private/customer leaf doc
+    // (never looping back to /orders/{orderId}, eliminating circular getAfter dependencies while still
+    // binding phone_{hash} strictly to a customer-owned phone proof in the same transaction).
+    function matchesRateLimitOrderCreationData(priv, limitId) {
+      return priv.customerId == request.auth.uid &&
+        'customerPhone' in priv &&
+        priv.customerPhone is string &&
+        (
+          limitId == 'uid_' + request.auth.uid ||
+          limitId == 'phone_' + computePhoneHashRule(priv.customerPhone)
+        );
     }
 
     function matchesRateLimitOrderCreation(orderId, limitId) {
-      let ordDoc = getAfter(/databases/$(database)/documents/orders/$(orderId));
+      let privPath = /databases/$(database)/documents/orders/$(orderId)/private/customer;
       return isSignedIn() &&
         isValidId(orderId) &&
-        ordDoc != null &&
-        ordDoc.data != null &&
-        ordDoc.data.customerId == request.auth.uid &&
-        (!('source' in ordDoc.data) || ordDoc.data.source == 'web') &&
-        ordDoc.data.status == 'RECEBIDO' &&
+        existsAfter(privPath) &&
+        matchesRateLimitOrderCreationData(getAfter(privPath).data, limitId);
+    }
+
+    function isReleasingConfirmedOrderSlotData(beforeData, afterData, limitId) {
+      return beforeData.status == 'RECEBIDO' &&
+        afterData.status == 'CONFIRMADO' &&
         (
-          limitId == 'uid_' + request.auth.uid ||
-          ('customerPhoneHash' in ordDoc.data && limitId == 'phone_' + ordDoc.data.customerPhoneHash)
+          isMaster() ||
+          hasStorePermission(beforeData.storeId, 'updateOrderStatus')
+        ) &&
+        (
+          limitId == 'uid_' + beforeData.customerId ||
+          ('customerPhoneHash' in beforeData && limitId == 'phone_' + beforeData.customerPhoneHash)
         );
     }
 
     function isReleasingConfirmedOrderSlot(orderId, limitId) {
-      let beforeOrd = get(/databases/$(database)/documents/orders/$(orderId));
-      let afterOrd = getAfter(/databases/$(database)/documents/orders/$(orderId));
+      let ordPath = /databases/$(database)/documents/orders/$(orderId);
       return isVerifiedUser() &&
         isValidId(orderId) &&
-        beforeOrd != null &&
-        beforeOrd.data != null &&
-        afterOrd != null &&
-        afterOrd.data != null &&
-        beforeOrd.data.status == 'RECEBIDO' &&
-        afterOrd.data.status == 'CONFIRMADO' &&
+        exists(ordPath) &&
+        existsAfter(ordPath) &&
+        isReleasingConfirmedOrderSlotData(get(ordPath).data, getAfter(ordPath).data, limitId);
+    }
+
+    function matchesCreatedOrderActorData(ord, expectedStoreId, expectedCustomerId, expectedKey) {
+      return ord.customerId == expectedCustomerId &&
+        (expectedStoreId == '' || ord.storeId == expectedStoreId) &&
+        (expectedKey == '' || ord.idempotencyKey == expectedKey) &&
         (
-          isMaster() ||
-          hasStorePermission(beforeOrd.data.storeId, 'updateOrderStatus')
-        ) &&
-        (
-          limitId == 'uid_' + beforeOrd.data.customerId ||
-          ('customerPhoneHash' in beforeOrd.data && limitId == 'phone_' + beforeOrd.data.customerPhoneHash)
+          isCustomerSelf(expectedCustomerId) ||
+          (
+            isVerifiedUser() &&
+            ('source' in ord) &&
+            ord.source == 'manual' &&
+            expectedCustomerId.matches('^manual_[a-zA-Z0-9_\\-]+$')
+          )
         );
     }
 
@@ -344,20 +363,9 @@ service cloud.firestore {
     // to the post-transaction /orders/{orderId} document in a SINGLE getAfter() lookup.
     // Every web customer (including guests via Firebase Anonymous Auth) MUST hold a real request.auth.uid.
     function matchesCreatedOrderActorDoc(orderId, expectedStoreId, expectedCustomerId, expectedKey) {
-      let ordDoc = getAfter(/databases/$(database)/documents/orders/$(orderId));
-      return ordDoc != null &&
-        ordDoc.data != null &&
-        ordDoc.data.customerId == expectedCustomerId &&
-        (expectedStoreId == '' || ordDoc.data.storeId == expectedStoreId) &&
-        (expectedKey == '' || ordDoc.data.idempotencyKey == expectedKey) &&
-        (
-          isCustomerSelf(expectedCustomerId) ||
-          (
-            isVerifiedUser() &&
-            ordDoc.data.source == 'manual' &&
-            expectedCustomerId.matches('^manual_[a-zA-Z0-9_\\-]+$')
-          )
-        );
+      let ordPath = /databases/$(database)/documents/orders/$(orderId);
+      return existsAfter(ordPath) &&
+        matchesCreatedOrderActorData(getAfter(ordPath).data, expectedStoreId, expectedCustomerId, expectedKey);
     }
 
     function matchesCreatedOrderActor(orderId, expectedStoreId, expectedCustomerId, expectedKey) {
@@ -368,29 +376,26 @@ service cloud.firestore {
     }
 
     function isAssignedCourierOfOrder(orderId) {
-      let ordDoc = get(/databases/$(database)/documents/orders/$(orderId));
+      let ordPath = /databases/$(database)/documents/orders/$(orderId);
       return isSignedIn() &&
-        ordDoc != null &&
-        ordDoc.data != null &&
-        'courierId' in ordDoc.data &&
-        ordDoc.data.courierId == request.auth.uid;
+        exists(ordPath) &&
+        'courierId' in get(ordPath).data &&
+        get(ordPath).data.courierId == request.auth.uid;
     }
 
     function storeAllowsCustomerCancel(storeId) {
-      let storeDoc = get(storePath(storeId));
-      return storeDoc != null &&
-        storeDoc.data != null &&
-        (!('allowCustomerCancel' in storeDoc.data) || storeDoc.data.allowCustomerCancel != false);
+      let p = storePath(storeId);
+      return exists(p) &&
+        (!('allowCustomerCancel' in get(p).data) || get(p).data.allowCustomerCancel != false);
     }
 
     function kitchenCanSeeCustomerInfo(storeId) {
-      let storeDoc = get(storePath(storeId));
-      return storeDoc == null ||
-        storeDoc.data == null ||
-        !('kitchenConfig' in storeDoc.data) ||
-        !(storeDoc.data.kitchenConfig is map) ||
-        !('hideCustomerInfo' in storeDoc.data.kitchenConfig) ||
-        storeDoc.data.kitchenConfig.hideCustomerInfo != true;
+      let p = storePath(storeId);
+      return !exists(p) ||
+        !('kitchenConfig' in get(p).data) ||
+        !(get(p).data.kitchenConfig is map) ||
+        !('hideCustomerInfo' in get(p).data.kitchenConfig) ||
+        get(p).data.kitchenConfig.hideCustomerInfo != true;
     }
 
     // =========================================================================
@@ -508,11 +513,12 @@ service cloud.firestore {
         (!('updatedAt' in sub) || sub.updatedAt is number);
     }
 
-    function isValidStore(data, storeId) {
-      return data.keys().hasAll(['id', 'slug', 'name', 'category', 'status', 'isOpen', 'ownerId', 'whatsapp', 'dispatchMode', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
+    function isValidStore(d, storeId) {
+      let keys = d.keys();
+      return keys.hasAll(['id', 'slug', 'name', 'category', 'status', 'isOpen', 'ownerId', 'whatsapp', 'dispatchMode', 'createdAt', 'updatedAt']) &&
+        keys.hasOnly([
           'id', 'slug', 'name', 'description', 'category', 'status', 'isOpen',
-          'subscriptionStatus', 'subscription', 'trialEndsAt', 'delinquentSince', 'overdueDays',
+          'plan', 'subscriptionStatus', 'subscription', 'trialEndsAt', 'delinquentSince', 'overdueDays',
           'billingDay', 'enabledModules', 'supportAccessConsent',
           'commissionRate', 'ownerId', 'whatsapp', 'whatsappMessageTemplate',
           'dispatchMode', 'dispatchTriggerStatus', 'courierMode', 'offerTimeoutSeconds',
@@ -522,6 +528,7 @@ service cloud.firestore {
           'deliveryFeeBase', 'minOrderValue',
           'estimatedTimeMin', 'estimatedTimeMax', 'allowScheduledOrders', 'nextOrderNumber',
           'rating', 'reviewCount', 'city', 'state', 'cityId', 'servedCityIds', 'address', 'lat', 'lng',
+          'radiusKm', 'distanceMode', 'maxAllowedRadiusKm', 'radiusMigratedAt',
           'deliveryConfig', 'kitchenConfig', 'paymentConfig', 'theme', 'themeDraft', 'operatingHours',
           'whatsappStatusTemplates', 'scheduledWakeMinutes', 'autoPrintOnAccept',
           'customAlertSoundUrl', 'allowCustomerCancel',
@@ -529,75 +536,35 @@ service cloud.firestore {
           'courierRainBonusCents', 'courierPeakBonusCents', 'peakHoursStart', 'peakHoursEnd',
           'createdAt', 'updatedAt'
         ]) &&
-        data.id == storeId &&
-        isValidId(data.id) &&
-        isValidSlug(data.slug) &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
-        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
-        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
-        data.status in ['active', 'pending', 'suspended', 'blocked'] &&
-        data.isOpen is bool &&
-        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['active', 'trial', 'grace_period', 'blocked', 'exempt']) &&
-        (!('subscription' in data) || isValidStoreSubscription(data.subscription)) &&
-        (!('trialEndsAt' in data) || data.trialEndsAt is number) &&
-        (!('delinquentSince' in data) || data.delinquentSince is number) &&
-        (!('overdueDays' in data) || (data.overdueDays is number && data.overdueDays >= 0)) &&
-        (!('billingDay' in data) || (data.billingDay is number && data.billingDay >= 1 && data.billingDay <= 28)) &&
-        (!('enabledModules' in data) || (data.enabledModules is list && data.enabledModules.size() <= 20)) &&
-        (!('supportAccessConsent' in data) || data.supportAccessConsent is bool) &&
-        (!('commissionRate' in data) || (data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 50)) &&
-        isValidId(data.ownerId) &&
-        data.whatsapp is string && data.whatsapp.size() >= 10 && data.whatsapp.size() <= 20 &&
-        (!('whatsappMessageTemplate' in data) || (data.whatsappMessageTemplate is string && data.whatsappMessageTemplate.size() <= 2000)) &&
-        data.dispatchMode in ['auto', 'manual'] &&
-        (!('dispatchTriggerStatus' in data) || data.dispatchTriggerStatus in ['confirmed', 'ready']) &&
-        (!('courierMode' in data) || data.courierMode in ['own_only', 'platform_only', 'both_own_first']) &&
-        (!('offerTimeoutSeconds' in data) || (data.offerTimeoutSeconds is number && data.offerTimeoutSeconds >= 10 && data.offerTimeoutSeconds <= 180)) &&
-        (!('maxDispatchLoops' in data) || (data.maxDispatchLoops is number && data.maxDispatchLoops >= 1 && data.maxDispatchLoops <= 5)) &&
-        (!('requireCourierAccept' in data) || data.requireCourierAccept is bool) &&
-        (!('deliveryConfirmMode' in data) || data.deliveryConfirmMode in ['code', 'photo', 'none']) &&
-        (!('courierPayoutMode' in data) || data.courierPayoutMode in ['fixed', 'per_km', 'tiers']) &&
-        (!('courierFixedFee' in data) || (data.courierFixedFee is number && data.courierFixedFee >= 0)) &&
-        (!('courierBaseFee' in data) || (data.courierBaseFee is number && data.courierBaseFee >= 0)) &&
-        (!('courierPerKmFee' in data) || (data.courierPerKmFee is number && data.courierPerKmFee >= 0)) &&
-        (!('courierPayoutTiers' in data) || data.courierPayoutTiers is list) &&
-        (!('courierWhatsappTemplate' in data) || (data.courierWhatsappTemplate is string && data.courierWhatsappTemplate.size() <= 2000)) &&
-        (!('autoOpenCourierWhatsapp' in data) || data.autoOpenCourierWhatsapp is bool) &&
-        (!('deliveryFeeBase' in data) || (data.deliveryFeeBase is number && data.deliveryFeeBase >= 0)) &&
-        (!('minOrderValue' in data) || (data.minOrderValue is number && data.minOrderValue >= 0)) &&
-        (!('estimatedTimeMin' in data) || (data.estimatedTimeMin is number && data.estimatedTimeMin >= 1)) &&
-        (!('estimatedTimeMax' in data) || (data.estimatedTimeMax is number && data.estimatedTimeMax >= 1)) &&
-        (!('allowScheduledOrders' in data) || data.allowScheduledOrders is bool) &&
-        (!('nextOrderNumber' in data) || (data.nextOrderNumber is number && data.nextOrderNumber >= 1)) &&
-        (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
-        (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0)) &&
-        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
-        (!('state' in data) || (data.state is string && data.state.size() <= 4)) &&
-        (!('cityId' in data) || (data.cityId is string && data.cityId.size() <= 16)) &&
-        (!('servedCityIds' in data) || (data.servedCityIds is list && data.servedCityIds.size() <= 30)) &&
-        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
-        (!('lat' in data) || data.lat is number) &&
-        (!('lng' in data) || data.lng is number) &&
-        (!('deliveryConfig' in data) || data.deliveryConfig is map) &&
-        (!('kitchenConfig' in data) || data.kitchenConfig is map) &&
-        (!('paymentConfig' in data) || data.paymentConfig is map) &&
-        (!('theme' in data) || data.theme is map) &&
-        (!('themeDraft' in data) || data.themeDraft is map) &&
-        (!('operatingHours' in data) || data.operatingHours is map) &&
-        (!('whatsappStatusTemplates' in data) || data.whatsappStatusTemplates is map) &&
-        (!('scheduledWakeMinutes' in data) || (data.scheduledWakeMinutes is number && data.scheduledWakeMinutes >= 5 && data.scheduledWakeMinutes <= 180)) &&
-        (!('autoPrintOnAccept' in data) || data.autoPrintOnAccept is bool) &&
-        (!('customAlertSoundUrl' in data) || (data.customAlertSoundUrl is string && data.customAlertSoundUrl.size() <= 700000)) &&
-        (!('allowCustomerCancel' in data) || data.allowCustomerCancel is bool) &&
-        (!('serviceFeeCents' in data) || (data.serviceFeeCents is number && data.serviceFeeCents >= 0 && data.serviceFeeCents <= 100000)) &&
-        (!('orderFixedFeeCents' in data) || (data.orderFixedFeeCents is number && data.orderFixedFeeCents >= 0 && data.orderFixedFeeCents <= 50000)) &&
-        (!('rainModeActive' in data) || data.rainModeActive is bool) &&
-        (!('courierRainBonusCents' in data) || (data.courierRainBonusCents is number && data.courierRainBonusCents >= 0 && data.courierRainBonusCents <= 50000)) &&
-        (!('courierPeakBonusCents' in data) || (data.courierPeakBonusCents is number && data.courierPeakBonusCents >= 0 && data.courierPeakBonusCents <= 50000)) &&
-        (!('peakHoursStart' in data) || (data.peakHoursStart is string && data.peakHoursStart.size() <= 10)) &&
-        (!('peakHoursEnd' in data) || (data.peakHoursEnd is string && data.peakHoursEnd.size() <= 10)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == storeId &&
+        isValidId(d.ownerId) &&
+        isValidSlug(d.slug) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 120 &&
+        d.category is string && d.category.size() >= 2 && d.category.size() <= 60 &&
+        d.status in ['active', 'pending', 'suspended', 'blocked'] &&
+        d.isOpen is bool &&
+        d.whatsapp is string && d.whatsapp.size() >= 10 && d.whatsapp.size() <= 20 &&
+        d.dispatchMode in ['auto', 'manual'] &&
+        d.get('plan', '') is string &&
+        d.get('subscriptionStatus', 'trial') in ['active', 'trial', 'grace_period', 'blocked', 'exempt'] &&
+        (!('subscription' in d) || isValidStoreSubscription(d.subscription)) &&
+        d.get('commissionRate', 0) is number && d.get('commissionRate', 0) >= 0 && d.get('commissionRate', 0) <= 50 &&
+        d.get('description', '') is string &&
+        d.get('city', '') is string && d.get('state', '') is string && d.get('cityId', '') is string &&
+        d.get('servedCityIds', []) is list && d.get('servedCityIds', []).size() <= 30 &&
+        d.get('address', '') is string &&
+        d.get('radiusKm', 5) is number && d.get('radiusKm', 5) >= 0.5 && d.get('radiusKm', 5) <= 50 &&
+        d.get('maxAllowedRadiusKm', 50) is number && d.get('maxAllowedRadiusKm', 50) >= 0.5 && d.get('maxAllowedRadiusKm', 50) <= 50 &&
+        d.get('distanceMode', 'straight_line') in ['straight_line', 'route'] &&
+        d.get('deliveryFeeBase', 0) is number && d.get('minOrderValue', 0) is number &&
+        d.get('orderFixedFeeCents', 0) is number && d.get('serviceFeeCents', 0) is number &&
+        d.get('deliveryConfig', {}) is map && d.get('kitchenConfig', {}) is map &&
+        d.get('paymentConfig', {}) is map && d.get('theme', {}) is map &&
+        d.get('operatingHours', {}) is map &&
+        d.get('allowCustomerCancel', false) is bool && d.get('allowScheduledOrders', false) is bool &&
+        d.get('customAlertSoundUrl', '') is string && d.get('customAlertSoundUrl', '').size() <= 700000 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
     }
 
     function isValidStoreSlug(data, slug) {
@@ -620,7 +587,7 @@ service cloud.firestore {
           'viewOrders', 'updateOrderStatus', 'confirmPayments', 'editMenu', 'viewFinancial',
           'viewRevenue', 'viewCosts', 'manageExpenses', 'closeCashRegister',
           'managePayouts', 'exportFinancial',
-          'manageCoupons', 'manageCouriers', 'editStoreTheme', 'viewReports', 'cancelOrders'
+          'manageCoupons', 'manageCouriers', 'editStoreTheme', 'editDeliveryArea', 'viewReports', 'cancelOrders'
         ]) &&
         perms.viewOrders is bool &&
         perms.updateOrderStatus is bool &&
@@ -636,6 +603,7 @@ service cloud.firestore {
         perms.manageCoupons is bool &&
         perms.manageCouriers is bool &&
         perms.editStoreTheme is bool &&
+        (!('editDeliveryArea' in perms) || perms.editDeliveryArea is bool) &&
         perms.viewReports is bool &&
         perms.cancelOrders is bool;
     }
@@ -662,11 +630,11 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'name', 'phone', 'vehicleType', 'affiliationType', 'status', 'approved', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'uid', 'name', 'phone', 'vehicleType', 'vehiclePlate', 'photoUrl',
-          'affiliationType', 'storeId', 'status', 'onlineSince', 'queueSince',
+          'affiliationType', 'storeId', 'storeName', 'status', 'onlineSince', 'queueSince',
           'lastHeartbeatAt', 'currentOrderId', 'currentOfferId',
           'lat', 'lng', 'lastGpsAt', 'approved', 'registrationStatus',
           'rejectionReason', 'ratingAvg', 'ratingCount', 'completedDeliveries',
-          'totalRefusals', 'totalExpirations', 'lgpdAcceptedAt', 'createdAt', 'updatedAt'
+          'totalRefusals', 'totalExpirations', 'lgpdAccepted', 'lgpdAcceptedAt', 'createdAt', 'updatedAt'
         ]) &&
         data.uid == courierId &&
         isValidId(data.uid) &&
@@ -677,6 +645,7 @@ service cloud.firestore {
         (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 150000)) &&
         data.affiliationType in ['platform', 'store'] &&
         (!('storeId' in data) || (data.storeId is string && data.storeId.size() <= 128)) &&
+        (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 120)) &&
         data.status in ['OFFLINE', 'ONLINE_LIVRE', 'OFERTA_PENDENTE', 'EM_ENTREGA'] &&
         (!('onlineSince' in data) || data.onlineSince is number) &&
         (!('queueSince' in data) || data.queueSince is number) &&
@@ -694,6 +663,7 @@ service cloud.firestore {
         (!('completedDeliveries' in data) || (data.completedDeliveries is number && data.completedDeliveries >= 0)) &&
         (!('totalRefusals' in data) || (data.totalRefusals is number && data.totalRefusals >= 0)) &&
         (!('totalExpirations' in data) || (data.totalExpirations is number && data.totalExpirations >= 0)) &&
+        (!('lgpdAccepted' in data) || data.lgpdAccepted is bool) &&
         (!('lgpdAcceptedAt' in data) || data.lgpdAcceptedAt is number) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -856,99 +826,129 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidOrder(data, orderId) {
-      return data.keys().hasAll([
+    // Lean order-create validator kept strictly under Firestore's 1,000-expression limit.
+    // Strictly allowlists ONLY creation-time fields (forbids post-creation courier/payment/refund/cancel fields).
+    function isValidOrderCreate(d, orderId) {
+      let keys = d.keys();
+      return keys.hasAll([
           'id', 'orderNumber', 'storeId', 'storeName', 'storeSlug', 'storeWhatsapp',
           'customerId', 'customerDisplayName', 'status', 'statusHistory', 'items',
           'deliveryType', 'subtotal', 'deliveryFee', 'discount', 'total',
           'paymentMethod', 'paymentStatus', 'idempotencyKey', 'createdAt', 'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        keys.hasOnly([
           'id', 'orderNumber', 'storeId', 'storeName', 'storeSlug', 'storeWhatsapp',
           'customerId', 'customerDisplayName', 'customerPhoneHash', 'status', 'statusHistory', 'items',
-          'deliveryType', 'scheduledFor', 'estimatedMinutes', 'estimatedReadyAt',
-          'cancelReason', 'kdsItemDone', 'source',
+          'deliveryType', 'scheduledFor', 'estimatedMinutes', 'source',
           'subtotal', 'deliveryFee', 'discount', 'total',
-          'paymentMethod', 'paymentStatus', 'pixExpiresAt', 'pixProofNotifiedAt', 'pixKitchenReleased',
-          'paymentConfirmedByUid', 'paymentConfirmedByName', 'paymentConfirmedAt', 'paymentConfirmationNote',
-          'paymentReconciled', 'paymentReconciledAt', 'paymentReconciledByUid',
+          'paymentMethod', 'paymentStatus', 'pixExpiresAt', 'pixKitchenReleased',
           'changeFor', 'couponCode', 'idempotencyKey',
-          'courierId', 'courierName', 'courierPhone', 'courierVehicle', 'courierPlate',
-          'courierPhotoUrl', 'courierLat', 'courierLng', 'courierLocationUpdatedAt',
-          'courierPayout', 'courierPayoutStatus', 'dispatchStatus', 'deliveryStage',
-          'currentOfferId', 'triedCourierIds', 'dispatchRound', 'confirmationCode',
-          'proofPhotoUrl', 'courierIncident', 'courierOfflineAlert',
-          'deliverySummary', 'notes',
-          'financialSnapshot', 'refunds', 'cashCollectedReconciled', 'courierPayoutBatchId',
-          'createdAt', 'updatedAt'
+          'courierPayout', 'courierPayoutStatus', 'dispatchStatus', 'confirmationCode',
+          'deliverySummary', 'notes', 'financialSnapshot', 'createdAt', 'updatedAt'
         ]) &&
-        data.id == orderId &&
-        isValidId(data.id) &&
-        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 24 &&
-        isValidId(data.storeId) &&
-        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120 &&
-        isValidSlug(data.storeSlug) &&
-        data.storeWhatsapp is string && data.storeWhatsapp.size() >= 10 && data.storeWhatsapp.size() <= 20 &&
-        isValidId(data.customerId) &&
-        data.customerDisplayName is string && data.customerDisplayName.size() >= 1 && data.customerDisplayName.size() <= 100 &&
-        (!('customerPhoneHash' in data) || isValidPhoneHash(data.customerPhoneHash)) &&
-        data.status in ['RECEBIDO', 'CONFIRMADO', 'EM_PREPARO', 'PRONTO', 'SAIU_PARA_ENTREGA', 'ENTREGUE', 'RETIRADO', 'CANCELADO'] &&
-        data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 30 && data.statusHistory[0] is map &&
-        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map &&
-        data.deliveryType in ['delivery', 'pickup'] &&
-        (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 60)) &&
-        (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 360)) &&
-        (!('estimatedReadyAt' in data) || (data.estimatedReadyAt is number && data.estimatedReadyAt >= 0)) &&
-        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300)) &&
-        (!('kdsItemDone' in data) || data.kdsItemDone is map) &&
-        (!('source' in data) || data.source in ['web', 'manual']) &&
-        data.subtotal is number && data.subtotal >= 0 &&
-        data.deliveryFee is number && data.deliveryFee >= 0 &&
-        data.discount is number && data.discount >= 0 &&
-        data.total is number && data.total >= 0 &&
-        data.paymentMethod in ['PIX_MANUAL', 'DINHEIRO', 'CARTAO_NA_ENTREGA'] &&
-        data.paymentStatus in ['pending', 'aguardando_comprovante', 'pago', 'nao_pago', 'estornado'] &&
-        (!('pixExpiresAt' in data) || data.pixExpiresAt is number) &&
-        (!('pixProofNotifiedAt' in data) || data.pixProofNotifiedAt is number) &&
-        (!('pixKitchenReleased' in data) || data.pixKitchenReleased is bool) &&
-        (!('paymentConfirmedByUid' in data) || (data.paymentConfirmedByUid is string && data.paymentConfirmedByUid.size() <= 128)) &&
-        (!('paymentConfirmedByName' in data) || (data.paymentConfirmedByName is string && data.paymentConfirmedByName.size() <= 100)) &&
-        (!('paymentConfirmedAt' in data) || data.paymentConfirmedAt is number) &&
-        (!('paymentConfirmationNote' in data) || (data.paymentConfirmationNote is string && data.paymentConfirmationNote.size() <= 200)) &&
-        (!('paymentReconciled' in data) || data.paymentReconciled is bool) &&
-        (!('paymentReconciledAt' in data) || data.paymentReconciledAt is number) &&
-        (!('paymentReconciledByUid' in data) || (data.paymentReconciledByUid is string && data.paymentReconciledByUid.size() <= 128)) &&
-        (!('changeFor' in data) || (data.changeFor is number && data.changeFor >= 0)) &&
-        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
-        isValidId(data.idempotencyKey) && data.idempotencyKey.size() >= 6 &&
-        (!('courierId' in data) || (data.courierId is string && data.courierId.size() <= 128)) &&
-        (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100)) &&
-        (!('courierPhone' in data) || (data.courierPhone is string && data.courierPhone.size() <= 24)) &&
-        (!('courierVehicle' in data) || (data.courierVehicle is string && data.courierVehicle.size() <= 30)) &&
-        (!('courierPlate' in data) || (data.courierPlate is string && data.courierPlate.size() <= 12)) &&
-        (!('courierPhotoUrl' in data) || (data.courierPhotoUrl is string && data.courierPhotoUrl.size() <= 150000)) &&
-        (!('courierLat' in data) || data.courierLat is number) &&
-        (!('courierLng' in data) || data.courierLng is number) &&
-        (!('courierLocationUpdatedAt' in data) || data.courierLocationUpdatedAt is number) &&
-        (!('courierPayout' in data) || (data.courierPayout is number && data.courierPayout >= 0)) &&
-        (!('courierPayoutStatus' in data) || data.courierPayoutStatus in ['pending', 'paid']) &&
-        (!('dispatchStatus' in data) || data.dispatchStatus in ['AGUARDANDO', 'BUSCANDO', 'OFERTA_ENVIADA', 'ATRIBUIDO', 'SEM_ENTREGADOR', 'MANUAL']) &&
-        (!('deliveryStage' in data) || data.deliveryStage in ['A_CAMINHO_LOJA', 'CHEGUEI_LOJA', 'COLETEI', 'A_CAMINHO_CLIENTE', 'CHEGUEI_CLIENTE', 'ENTREGUE']) &&
-        (!('currentOfferId' in data) || (data.currentOfferId is string && data.currentOfferId.size() <= 128)) &&
-        (!('triedCourierIds' in data) || (data.triedCourierIds is list && data.triedCourierIds.size() <= 100)) &&
-        (!('dispatchRound' in data) || (data.dispatchRound is number && data.dispatchRound >= 1 && data.dispatchRound <= 10)) &&
-        (!('confirmationCode' in data) || (data.confirmationCode is string && data.confirmationCode.size() >= 4 && data.confirmationCode.size() <= 6)) &&
-        (!('proofPhotoUrl' in data) || (data.proofPhotoUrl is string && data.proofPhotoUrl.size() <= 150000)) &&
-        (!('courierIncident' in data) || data.courierIncident is map) &&
-        (!('courierOfflineAlert' in data) || data.courierOfflineAlert is bool) &&
-        (!('deliverySummary' in data) || (data.deliverySummary is string && data.deliverySummary.size() <= 200)) &&
-        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
-        (!('financialSnapshot' in data) || (data.financialSnapshot is map && data.financialSnapshot.subtotalCents is number && data.financialSnapshot.totalCents is number)) &&
-        (!('refunds' in data) || (data.refunds is list && data.refunds.size() <= 20)) &&
-        (!('cashCollectedReconciled' in data) || data.cashCollectedReconciled is bool) &&
-        (!('courierPayoutBatchId' in data) || (data.courierPayoutBatchId is string && data.courierPayoutBatchId.size() <= 128)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == orderId &&
+        isValidId(d.storeId) &&
+        isValidId(d.customerId) &&
+        isValidId(d.idempotencyKey) && d.idempotencyKey.size() >= 6 &&
+        d.orderNumber is string && d.orderNumber.size() >= 1 && d.orderNumber.size() <= 24 &&
+        d.storeName is string && d.storeName.size() >= 1 && d.storeName.size() <= 120 &&
+        isValidSlug(d.storeSlug) &&
+        d.storeWhatsapp is string && d.storeWhatsapp.size() >= 10 && d.storeWhatsapp.size() <= 20 &&
+        d.customerDisplayName is string && d.customerDisplayName.size() >= 1 && d.customerDisplayName.size() <= 100 &&
+        d.statusHistory is list && d.statusHistory.size() >= 1 && d.statusHistory.size() <= 30 &&
+        d.items is list && d.items.size() >= 1 && d.items.size() <= 100 &&
+        d.deliveryType in ['delivery', 'pickup'] &&
+        (!('source' in d) || d.source in ['web', 'manual']) &&
+        d.subtotal is number && d.subtotal >= 0 &&
+        d.deliveryFee is number && d.deliveryFee >= 0 &&
+        d.discount is number && d.discount >= 0 &&
+        d.total is number && d.total >= 0 &&
+        d.paymentMethod in ['PIX_MANUAL', 'DINHEIRO', 'CARTAO_NA_ENTREGA'] &&
+        (!('courierPayout' in d) || (d.courierPayout is number && d.courierPayout >= 0)) &&
+        (!('financialSnapshot' in d) || (d.financialSnapshot is map && d.financialSnapshot.subtotalCents is number && d.financialSnapshot.totalCents is number)) &&
+        d.createdAt == request.time &&
+        d.updatedAt == request.time;
+    }
+
+    function getOrderShippingDiscount(d) {
+      return ('financialSnapshot' in d &&
+        d.financialSnapshot is map &&
+        'shippingDiscountCents' in d.financialSnapshot &&
+        d.financialSnapshot.shippingDiscountCents is number &&
+        d.financialSnapshot.shippingDiscountCents >= 0 &&
+        d.financialSnapshot.shippingDiscountCents <= 10000)
+        ? (d.financialSnapshot.shippingDiscountCents / 100.0)
+        : 0.0;
+    }
+
+    function canCreateOrder(d, orderId) {
+      let src = ('source' in d) ? d.source : 'web';
+      let item0 = d.items[0];
+      return isValidOrderCreate(d, orderId) &&
+        (
+          d.status == 'RECEBIDO' ||
+          (
+            isVerifiedUser() && src == 'manual' &&
+            d.status in ['CONFIRMADO', 'EM_PREPARO', 'PRONTO', 'SAIU_PARA_ENTREGA', 'ENTREGUE', 'RETIRADO', 'CANCELADO'] &&
+            (isMaster() || isStoreOwnerDoc(d.storeId))
+          )
+        ) &&
+        (
+          d.paymentStatus in ['pending', 'aguardando_comprovante'] ||
+          (
+            isVerifiedUser() && src == 'manual' &&
+            d.paymentStatus in ['pago', 'nao_pago', 'estornado'] &&
+            (isMaster() || isStoreOwnerDoc(d.storeId))
+          )
+        ) &&
+        d.discount <= d.subtotal + d.deliveryFee + getOrderShippingDiscount(d) + 0.02 &&
+        d.total <= d.subtotal + d.deliveryFee + 50.0 &&
+        isActiveSubscribableStoreDoc(d.storeId) &&
+        isValidFirstOrderItem(d.storeId, item0) &&
+        d.subtotal >= item0.lineTotal - 0.02 &&
+        existsAfter(/databases/$(database)/documents/orderIdempotency/$(d.idempotencyKey)) &&
+        (
+          (
+            src == 'web' &&
+            !('courierPayout' in d) &&
+            !('courierPayoutStatus' in d) &&
+            isSignedIn() &&
+            d.customerId == request.auth.uid &&
+            'customerPhoneHash' in d &&
+            isValidPhoneHash(d.customerPhoneHash) &&
+            hasValidWebPrivateAndRateLimits(orderId, d.customerId, d.customerPhoneHash)
+          ) ||
+          (
+            isVerifiedUser() &&
+            src == 'manual' &&
+            existsAfter(/databases/$(database)/documents/orders/$(orderId)/private/customer) &&
+            (d.customerId.matches('^manual_[a-zA-Z0-9_\\-]+$') || isMaster() || isStoreOwnerDoc(d.storeId)) &&
+            hasStorePermission(d.storeId, 'updateOrderStatus')
+          )
+        );
+    }
+
+    // Lean update validator: core immutability + mutable field types; each update branch enforces affectedKeys().hasOnly(...)
+    function isValidOrderUpdate(d, e, orderId) {
+      return d.id == orderId &&
+        d.id == e.id &&
+        d.storeId == e.storeId &&
+        d.customerId == e.customerId &&
+        (!('customerPhoneHash' in e) || d.customerPhoneHash == e.customerPhoneHash) &&
+        d.subtotal == e.subtotal &&
+        d.deliveryFee == e.deliveryFee &&
+        d.discount == e.discount &&
+        d.total == e.total &&
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time &&
+        d.status in ['RECEBIDO', 'CONFIRMADO', 'EM_PREPARO', 'PRONTO', 'SAIU_PARA_ENTREGA', 'ENTREGUE', 'RETIRADO', 'CANCELADO'] &&
+        d.paymentStatus in ['pending', 'aguardando_comprovante', 'pago', 'nao_pago', 'estornado'] &&
+        d.statusHistory is list && d.statusHistory.size() >= 1 && d.statusHistory.size() <= 30 &&
+        d.items is list && d.items.size() >= 1 && d.items.size() <= 100 &&
+        (
+          d.status != 'ENTREGUE' ||
+          (!('courierLat' in d) && !('courierLng' in d) && !('courierLocationUpdatedAt' in d))
+        );
     }
 
     function isValidOrderPrivateCustomer(data, orderId) {
@@ -1323,12 +1323,43 @@ service cloud.firestore {
         (!('delinquencyGraceDays' in data) || (data.delinquencyGraceDays is number && data.delinquencyGraceDays >= 0 && data.delinquencyGraceDays <= 60)) &&
         (!('delinquencyBlockDays' in data) || (data.delinquencyBlockDays is number && data.delinquencyBlockDays >= 1 && data.delinquencyBlockDays <= 90)) &&
         (!('activeCityIds' in data) || (data.activeCityIds is list && data.activeCityIds.size() <= 200)) &&
+        (!('defaultStoreRadiusKm' in data) || (data.defaultStoreRadiusKm is number && data.defaultStoreRadiusKm >= 0.5 && data.defaultStoreRadiusKm <= 50)) &&
+        (!('absoluteMaxRadiusKm' in data) || (data.absoluteMaxRadiusKm is number && data.absoluteMaxRadiusKm >= 0.5 && data.absoluteMaxRadiusKm <= 50)) &&
+        (!('allowRadiusBeyondCityLimits' in data) || data.allowRadiusBeyondCityLimits is bool) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformCity(data, cityId) {
+      return data.keys().hasAll([
+          'id', 'cityId', 'name', 'state', 'status', 'lat', 'lng',
+          'maxRadiusKm', 'timezone', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'cityId', 'name', 'state', 'status', 'lat', 'lng',
+          'maxRadiusKm', 'timezone', 'launchDate', 'comingSoonMessage',
+          'comingSoonImageUrl', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == cityId &&
+        data.cityId == cityId &&
+        cityId.matches('^[0-9]{7}$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.state is string && data.state.matches('^[A-Z]{2}$') &&
+        data.status in ['ATIVA', 'EM_BREVE', 'INATIVA'] &&
+        data.lat is number && data.lat >= -35 && data.lat <= 6 &&
+        data.lng is number && data.lng >= -75 && data.lng <= -32 &&
+        data.maxRadiusKm is number && data.maxRadiusKm >= 0.5 && data.maxRadiusKm <= 50 &&
+        data.timezone is string && data.timezone.size() >= 3 && data.timezone.size() <= 50 &&
+        (!('launchDate' in data) || (data.launchDate is string && data.launchDate.size() <= 20)) &&
+        (!('comingSoonMessage' in data) || (data.comingSoonMessage is string && data.comingSoonMessage.size() <= 400)) &&
+        (!('comingSoonImageUrl' in data) || (data.comingSoonImageUrl is string && data.comingSoonImageUrl.size() <= 600)) &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidCityInterestLead(data, leadId) {
       return data.keys().hasAll(['id', 'cityId', 'city', 'state', 'name', 'contact', 'lgpdConsent', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'cityId', 'city', 'state', 'name', 'contact', 'uid', 'lgpdConsent', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'cityId', 'city', 'state', 'name', 'contact', 'uid', 'lgpdConsent', 'optedOut', 'notifiedAt', 'createdAt', 'updatedAt']) &&
         data.id == leadId &&
         isValidId(data.id) &&
         data.cityId is string && data.cityId.size() >= 2 && data.cityId.size() <= 16 &&
@@ -1337,6 +1368,9 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120 &&
         (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        (!('optedOut' in data) || data.optedOut is bool) &&
+        (!('notifiedAt' in data) || data.notifiedAt is number) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
         data.lgpdConsent == true &&
         data.createdAt is timestamp;
     }
@@ -1631,6 +1665,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(storeId) &&
         isValidStore(incoming(), storeId) &&
+        !('plan' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/storeSlugs/$(incoming().slug)) &&
@@ -1661,25 +1696,49 @@ service cloud.firestore {
         (
           isMaster() ||
           (
-            (hasStorePermission(storeId, 'editStoreTheme') || hasStorePermission(storeId, 'editMenu') || hasStorePermission(storeId, 'manageCouriers') || hasGranularFinancialPermission(storeId, 'managePayouts') || hasStorePermission(storeId, 'confirmPayments')) &&
             incoming().status == existing().status &&
             incoming().slug == existing().slug &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'description', 'category', 'isOpen', 'whatsapp',
-              'whatsappMessageTemplate', 'dispatchMode', 'dispatchTriggerStatus',
-              'courierMode', 'offerTimeoutSeconds', 'maxDispatchLoops', 'requireCourierAccept',
-              'deliveryConfirmMode', 'courierPayoutMode', 'courierFixedFee', 'courierBaseFee',
-              'courierPerKmFee', 'courierPayoutTiers', 'courierWhatsappTemplate', 'autoOpenCourierWhatsapp',
-              'deliveryFeeBase', 'minOrderValue', 'estimatedTimeMin', 'estimatedTimeMax',
-              'allowScheduledOrders', 'city', 'state', 'cityId', 'servedCityIds', 'address', 'lat', 'lng',
-              'deliveryConfig', 'kitchenConfig', 'paymentConfig', 'theme', 'themeDraft',
-              'operatingHours', 'supportAccessConsent',
-              'whatsappStatusTemplates', 'scheduledWakeMinutes', 'autoPrintOnAccept',
-              'customAlertSoundUrl', 'allowCustomerCancel',
-              'serviceFeeCents', 'rainModeActive', 'courierRainBonusCents',
-              'courierPeakBonusCents', 'peakHoursStart', 'peakHoursEnd',
-              'updatedAt'
-            ])
+            (
+              (
+                hasStorePermission(storeId, 'editDeliveryArea') &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'isOpen', 'whatsapp', 'whatsappMessageTemplate',
+                  'deliveryFeeBase', 'minOrderValue', 'estimatedTimeMin', 'estimatedTimeMax',
+                  'allowScheduledOrders', 'city', 'state', 'cityId', 'servedCityIds', 'address', 'lat', 'lng',
+                  'radiusKm', 'distanceMode', 'deliveryConfig', 'operatingHours',
+                  'updatedAt'
+                ]) &&
+                (
+                  !('cityId' in incoming()) ||
+                  incoming().cityId == '' ||
+                  !exists(/databases/$(database)/documents/cities/$(incoming().cityId)) ||
+                  (
+                    get(/databases/$(database)/documents/cities/$(incoming().cityId)).data.status == 'ATIVA' &&
+                    (!('radiusKm' in incoming()) || incoming().radiusKm <= get(/databases/$(database)/documents/cities/$(incoming().cityId)).data.maxRadiusKm) &&
+                    (!('deliveryConfig' in incoming()) || !('maxRadiusKm' in incoming().deliveryConfig) || incoming().deliveryConfig.maxRadiusKm <= get(/databases/$(database)/documents/cities/$(incoming().cityId)).data.maxRadiusKm)
+                  )
+                ) &&
+                (!('radiusKm' in incoming()) || !('maxAllowedRadiusKm' in existing()) || existing().maxAllowedRadiusKm == null || incoming().radiusKm <= existing().maxAllowedRadiusKm)
+              ) ||
+              (
+                (hasStorePermission(storeId, 'editStoreTheme') || hasStorePermission(storeId, 'editMenu') || hasStorePermission(storeId, 'manageCouriers') || hasGranularFinancialPermission(storeId, 'managePayouts') || hasStorePermission(storeId, 'confirmPayments')) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'description', 'category', 'isOpen', 'whatsapp',
+                  'whatsappMessageTemplate', 'dispatchMode', 'dispatchTriggerStatus',
+                  'courierMode', 'offerTimeoutSeconds', 'maxDispatchLoops', 'requireCourierAccept',
+                  'deliveryConfirmMode', 'courierPayoutMode', 'courierFixedFee', 'courierBaseFee',
+                  'courierPerKmFee', 'courierPayoutTiers', 'courierWhatsappTemplate', 'autoOpenCourierWhatsapp',
+                  'deliveryFeeBase', 'minOrderValue', 'estimatedTimeMin', 'estimatedTimeMax',
+                  'allowScheduledOrders', 'kitchenConfig', 'paymentConfig', 'theme', 'themeDraft',
+                  'operatingHours', 'supportAccessConsent',
+                  'whatsappStatusTemplates', 'scheduledWakeMinutes', 'autoPrintOnAccept',
+                  'customAlertSoundUrl', 'allowCustomerCancel',
+                  'serviceFeeCents', 'rainModeActive', 'courierRainBonusCents',
+                  'courierPeakBonusCents', 'peakHoursStart', 'peakHoursEnd',
+                  'updatedAt'
+                ])
+              )
+            )
           )
         );
 
@@ -2093,82 +2152,11 @@ service cloud.firestore {
           existing().dispatchStatus in ['AGUARDANDO', 'BUSCANDO']
         );
 
-      allow create: if isValidId(orderId) &&
-        isValidOrder(incoming(), orderId) &&
-        (
-          incoming().status == 'RECEBIDO' ||
-          (
-            isVerifiedUser() &&
-            incoming().source == 'manual' &&
-            (isMaster() || isStoreOwner(incoming().storeId))
-          )
-        ) &&
-        incoming().paymentStatus in ['pending', 'aguardando_comprovante', 'pago', 'nao_pago', 'estornado'] &&
-        (
-          incoming().paymentStatus in ['pending', 'aguardando_comprovante'] ||
-          (isVerifiedUser() && incoming().source == 'manual' && (isMaster() || isStoreOwner(incoming().storeId)))
-        ) &&
-        incoming().discount >= 0 &&
-        incoming().discount <= incoming().subtotal + incoming().deliveryFee + (
-          (
-            'financialSnapshot' in incoming() &&
-            'shippingDiscountCents' in incoming().financialSnapshot &&
-            incoming().financialSnapshot.shippingDiscountCents is number &&
-            incoming().financialSnapshot.shippingDiscountCents >= 0 &&
-            incoming().financialSnapshot.shippingDiscountCents <= 10000
-          ) ? (incoming().financialSnapshot.shippingDiscountCents / 100.0) : 0
-        ) + 0.02 &&
-        incoming().total >= 0 &&
-        incoming().total <= incoming().subtotal + incoming().deliveryFee + 50 &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isActiveSubscribableStore(incoming().storeId) &&
-        isValidFirstOrderItem(incoming().storeId, incoming().items[0]) &&
-        incoming().subtotal >= incoming().items[0].lineTotal - 0.02 &&
-        existsAfter(/databases/$(database)/documents/orderIdempotency/$(incoming().idempotencyKey)) &&
-        (
-          (
-            (!('source' in incoming()) || incoming().source == 'web') &&
-            !('courierId' in incoming()) &&
-            !('courierPayout' in incoming()) &&
-            !('courierPayoutStatus' in incoming()) &&
-            !('cancelReason' in incoming()) &&
-            !('estimatedReadyAt' in incoming()) &&
-            !('paymentConfirmedByUid' in incoming()) &&
-            !('paymentConfirmedAt' in incoming()) &&
-            !('paymentReconciled' in incoming()) &&
-            isCustomerSelf(incoming().customerId) &&
-            'customerPhoneHash' in incoming() &&
-            isValidPhoneHash(incoming().customerPhoneHash) &&
-            hasValidWebPrivateAndRateLimits(orderId, incoming().customerId, incoming().customerPhoneHash)
-          ) ||
-          (
-            isVerifiedUser() &&
-            incoming().source == 'manual' &&
-            existsAfter(/databases/$(database)/documents/orders/$(orderId)/private/customer) &&
-            (incoming().customerId.matches('^manual_[a-zA-Z0-9_\\-]+$') || isMaster() || isStoreOwner(incoming().storeId)) &&
-            hasStorePermission(incoming().storeId, 'updateOrderStatus')
-          )
-        );
+      allow create: if isValidId(orderId) && canCreateOrder(request.resource.data, orderId);
 
       allow update: if isSignedIn() &&
         isValidId(orderId) &&
-        isValidOrder(incoming(), orderId) &&
-        incoming().id == existing().id &&
-        incoming().storeId == existing().storeId &&
-        incoming().customerId == existing().customerId &&
-        (!('customerPhoneHash' in existing()) || incoming().customerPhoneHash == existing().customerPhoneHash) &&
-        incoming().subtotal == existing().subtotal &&
-        incoming().deliveryFee == existing().deliveryFee &&
-        incoming().discount == existing().discount &&
-        incoming().total == existing().total &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        // LGPD: Coordinates must not exist on completed ENTREGUE order
-        (
-          incoming().status != 'ENTREGUE' ||
-          (!('courierLat' in incoming()) && !('courierLng' in incoming()) && !('courierLocationUpdatedAt' in incoming()))
-        ) &&
+        isValidOrderUpdate(request.resource.data, resource.data, orderId) &&
         (
           // 0. Customer advisory signal ONLY: "Já enviei o comprovante" (NEVER changes paymentStatus!)
           (
@@ -2344,12 +2332,20 @@ service cloud.firestore {
             )
           )
         );
-        allow create: if isValidId(orderId) &&
+        allow create: if isSignedIn() &&
+          isValidId(orderId) &&
           isValidId(docId) &&
           docId == 'customer' &&
           isValidOrderPrivateCustomer(incoming(), orderId) &&
           incoming().createdAt == request.time &&
-          matchesCreatedOrderActor(orderId, incoming().storeId, incoming().customerId, '');
+          (
+            isCustomerSelf(incoming().customerId) ||
+            (
+              isVerifiedUser() &&
+              incoming().customerId.matches('^manual_[a-zA-Z0-9_\\-]+$') &&
+              hasStorePermission(incoming().storeId, 'updateOrderStatus')
+            )
+          );
         allow update, delete: if isMaster();
       }
     }
@@ -2362,7 +2358,13 @@ service cloud.firestore {
         key.size() >= 6 &&
         isValidOrderIdempotency(incoming(), key) &&
         incoming().createdAt == request.time &&
-        matchesCreatedOrderActor(incoming().orderId, '', incoming().customerId, key);
+        (
+          isCustomerSelf(incoming().customerId) ||
+          (
+            isVerifiedUser() &&
+            incoming().customerId.matches('^manual_[a-zA-Z0-9_\\-]+$')
+          )
+        );
       allow update: if false;
       // Production idempotency keys remain strictly immutable; Master may clean up only diag_* diagnostic probes.
       allow delete: if isMaster() && isValidId(key) && key.matches('^diag_[a-zA-Z0-9_\\-]+$');
@@ -2522,36 +2524,42 @@ service cloud.firestore {
         );
 
       allow update: if isValidId(couponId) &&
-        isValidCoupon(incoming(), couponId) &&
-        incoming().id == existing().id &&
-        incoming().scope == existing().scope &&
-        incoming().storeId == existing().storeId &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Atomic checkout usage increment (+1 within total limit on active coupon) evaluated first (0 get() lookups)
+          // Atomic checkout usage increment (+1 within total limit on active coupon) evaluated first (0 get() lookups & <60 expressions)
           (
             isSignedIn() &&
             existing().active == true &&
+            incoming().usedCount is number &&
             incoming().usedCount == existing().usedCount + 1 &&
             (!('usageLimitTotal' in existing()) || existing().usageLimitTotal == 0 || incoming().usedCount <= existing().usageLimitTotal) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
           ) ||
-          isMaster() ||
-          (
-            isVerifiedUser() &&
-            existing().scope == 'store' &&
-            incoming().funding == 'store' &&
-            hasStorePermission(existing().storeId, 'manageCoupons')
-          ) ||
           // Atomic cancel usage restore (-1)
           (
             isVerifiedUser() &&
+            incoming().usedCount is number &&
             incoming().usedCount == existing().usedCount - 1 &&
             incoming().usedCount >= 0 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
             (hasStorePermission(existing().storeId, 'cancelOrders') || isSignedIn())
+          ) ||
+          (
+            isValidCoupon(incoming(), couponId) &&
+            incoming().id == existing().id &&
+            incoming().scope == existing().scope &&
+            incoming().storeId == existing().storeId &&
+            incoming().createdByUid == existing().createdByUid &&
+            incoming().createdAt == existing().createdAt &&
+            (
+              isMaster() ||
+              (
+                isVerifiedUser() &&
+                existing().scope == 'store' &&
+                incoming().funding == 'store' &&
+                hasStorePermission(existing().storeId, 'manageCoupons')
+              )
+            )
           )
         );
 
@@ -2902,13 +2910,39 @@ service cloud.firestore {
       allow get, list, create, update, delete: if false;
     }
 
+    match /cities/{cityId} {
+      allow get, list: if true;
+      allow create: if isVerifiedUser() &&
+        hasMasterPermission('manageMarketplace') &&
+        isValidPlatformCity(incoming(), cityId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        hasMasterPermission('manageMarketplace') &&
+        isValidPlatformCity(incoming(), cityId) &&
+        incoming().id == existing().id &&
+        incoming().cityId == existing().cityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /cityInterestLeads/{leadId} {
       allow get, list: if isMaster();
       allow create: if isValidId(leadId) &&
         isValidCityInterestLead(incoming(), leadId) &&
         incoming().createdAt == request.time &&
-        (!('uid' in incoming()) || (isSignedIn() && incoming().uid == request.auth.uid));
-      allow update: if false;
+        (!('uid' in incoming()) || (isSignedIn() && incoming().uid == request.auth.uid)) &&
+        (!('optedOut' in incoming()) || incoming().optedOut == false) &&
+        !('notifiedAt' in incoming());
+      allow update: if isVerifiedUser() &&
+        isMaster() &&
+        isValidCityInterestLead(incoming(), leadId) &&
+        incoming().id == existing().id &&
+        incoming().cityId == existing().cityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['optedOut', 'notifiedAt', 'updatedAt']);
       allow delete: if isMaster();
     }
   }

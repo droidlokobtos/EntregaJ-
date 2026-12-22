@@ -8,7 +8,13 @@ Guia prático para donos, gerentes, atendentes e equipe de cozinha operarem sua 
 Ao entrar em `/painel`, siga o checklist de 5 etapas no topo da tela:
 1. **Personalizar aparência:** envie sua logo, banner de capa, escolha a cor principal (o sistema valida contraste automático) e defina seu nome de exibição.
 2. **Montar o cardápio:** crie categorias (ex.: *Burgers*, *Bebidas*, *Sobremesas*) e cadastre seus produtos com foto, preço, preço promocional, variações (ex.: P/M/G) e complementos (mínimo/máximo).
-3. **Configurar cidade, entrega e horários:** selecione obrigatoriamente a **Cidade principal (lista IBGE)** da loja (e cidades vizinhas atendidas, se houver) em **Entrega e Horários**. Lojas sem cidade estruturada ficam ocultas do marketplace até a configuração. Defina também horários de funcionamento, pedido mínimo, tempo estimado e taxa de entrega (fixa, por bairro ou por distância em km).
+3. **Configurar Área de atendimento (`/painel/configuracoes`):** disponível para o dono e para membros da equipe com permissão **Editar área de entrega** (`editDeliveryArea`).
+   - **Cidade base:** selecione obrigatoriamente uma das cidades **ativas** liberadas na plataforma (não é permitido texto livre).
+   - **Endereço e raio no mapa:** informe o endereço da loja, ajuste o pino no mapa e defina o **raio de entrega (km)** pelo campo numérico ou controle deslizante (mínimo 0,5 km até o teto configurado para sua cidade). O círculo no mapa atualiza em tempo real.
+   - **Cálculo de distância e cidades vizinhas:** escolha entre **linha reta** ou **rota estimada**. Se o raio alcançar cidades vizinhas ativas, o sistema sugere marcá-las manualmente em **Cidades atendidas**.
+   - **Faixas de km e simulador:** se reduzir o raio, o sistema alerta automaticamente caso alguma faixa de taxa de entrega ultrapasse o novo limite (oferecendo ajuste em 1 clique). Use **Teste um endereço** para verificar imediatamente se um endereço real está dentro ou fora da área e qual taxa será cobrada.
+   - **Carrinhos abertos:** ao alterar o raio, o checkout dos clientes revalida automaticamente o endereço e bloqueia entregas fora do novo raio (*"Esta loja entrega até X km"*), mantendo a **Retirada no balcão** disponível quando habilitada.
+   - **Horários e taxas:** na aba **Taxas, horários & WhatsApp**, defina horários de funcionamento, pedido mínimo, tempo estimado e regras de cobrança (fixa, por bairro ou por faixas de km).
 4. **Cadastrar chave Pix manual:** informe sua chave Pix, nome do titular e cidade. Escolha também o prazo para recebimento do comprovante e se pedidos Pix só vão para a cozinha após confirmação.
 5. **Convidar sua equipe e alternar modos:** cadastre gerentes, atendentes e cozinha em **Equipe**, cada um com as permissões exatas do cargo. Quando quiser fazer um pedido pessoal como cliente, utilize o botão **Modo cliente** no topo do painel — toda interface administrativa ficará oculta até você retornar ao modo de gestão.
 

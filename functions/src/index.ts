@@ -831,37 +831,74 @@ export const createOrder = onCall<CreateOrderPayload>(
       if (!data.address?.street || !data.address?.number || !data.address?.neighborhood) {
         throw new HttpsError('invalid-argument', 'Endereço completo é obrigatório para entrega.');
       }
-      const cfg = store.deliveryConfig || { mode: 'radius', maxRadiusKm: 12 };
-      if (cfg.mode === 'neighborhood') {
-        const rules: { neighborhood: string; fee: number; active: boolean }[] =
-          cfg.neighborhoods || [];
-        const match = rules.find(
-          (r) =>
-            r.active &&
-            r.neighborhood.trim().toLowerCase() ===
-              data.address!.neighborhood!.trim().toLowerCase()
-        );
-        if (!match) {
-          throw new HttpsError('failed-precondition', 'Bairro fora da área de entrega da loja.');
+
+      // Server-side city coverage enforcement
+      const storeServedCityIds: string[] = Array.isArray(store.servedCityIds)
+        ? store.servedCityIds.filter((c: unknown) => typeof c === 'string' && c.length === 7)
+        : store.cityId
+          ? [String(store.cityId)]
+          : [];
+      const addrCityId = typeof data.address.cityId === 'string' ? data.address.cityId.trim() : '';
+      if (storeServedCityIds.length > 0 && addrCityId) {
+        if (!storeServedCityIds.includes(addrCityId)) {
+          throw new HttpsError(
+            'failed-precondition',
+            `Esta loja atende em ${store.city || 'outra cidade'} e não entrega na cidade informada.`
+          );
         }
-        deliveryFeeCents = reaisToCents(Number(match.fee));
-      } else if (
+      }
+
+      const cfg = store.deliveryConfig || { mode: 'radius', maxRadiusKm: 15 };
+      const effectiveMaxRadiusKm =
+        typeof store.radiusKm === 'number' && store.radiusKm > 0
+          ? Number(store.radiusKm)
+          : Number(cfg.maxRadiusKm ?? 15);
+
+      const hasCoords =
         typeof store.lat === 'number' &&
         typeof store.lng === 'number' &&
         typeof data.address.lat === 'number' &&
-        typeof data.address.lng === 'number'
-      ) {
-        distanceKm = haversineKm(store.lat, store.lng, data.address.lat, data.address.lng);
-        const maxRadius = Number(cfg.maxRadiusKm ?? 15);
-        if (distanceKm > maxRadius) {
-          throw new HttpsError('failed-precondition', 'Endereço fora do raio de entrega.');
+        typeof data.address.lng === 'number';
+
+      if (hasCoords) {
+        const straightKm = haversineKm(store.lat, store.lng, data.address.lat!, data.address.lng!);
+        distanceKm = store.distanceMode === 'route' ? straightKm * 1.25 : straightKm;
+        if (distanceKm > effectiveMaxRadiusKm) {
+          throw new HttpsError(
+            'failed-precondition',
+            `Esta loja entrega até ${effectiveMaxRadiusKm} km (endereço a ${distanceKm.toFixed(1)} km).`
+          );
         }
+      }
+
+      if (cfg.mode === 'neighborhood') {
+        const rules: { neighborhood: string; fee: number; active: boolean }[] =
+          cfg.neighborhoods || [];
+        if (rules.length === 0) {
+          deliveryFeeCents = reaisToCents(Number(store.deliveryFeeBase ?? 0));
+        } else {
+          const match = rules.find(
+            (r) =>
+              r.active &&
+              r.neighborhood.trim().toLowerCase() ===
+                data.address!.neighborhood!.trim().toLowerCase()
+          );
+          if (!match) {
+            throw new HttpsError('failed-precondition', 'Bairro fora da área de entrega da loja.');
+          }
+          deliveryFeeCents = reaisToCents(Number(match.fee));
+        }
+      } else if (hasCoords) {
         if (cfg.mode === 'distance_tiers' && Array.isArray(cfg.distanceTiers)) {
           const tier = [...cfg.distanceTiers]
+            .filter((t: { upToKm: number }) => Number(t.upToKm) <= effectiveMaxRadiusKm)
             .sort((a: { upToKm: number }, b: { upToKm: number }) => a.upToKm - b.upToKm)
             .find((t: { upToKm: number }) => distanceKm <= t.upToKm);
           if (!tier) {
-            throw new HttpsError('failed-precondition', 'Distância fora das faixas configuradas.');
+            throw new HttpsError(
+              'failed-precondition',
+              `Distância de ${distanceKm.toFixed(1)} km fora das faixas configuradas dentro do raio de ${effectiveMaxRadiusKm} km.`
+            );
           }
           deliveryFeeCents = reaisToCents(Number(tier.fee));
         } else {

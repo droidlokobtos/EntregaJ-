@@ -18,10 +18,18 @@ import {
   inferStoreCityFromLegacy,
   isStoreMissingCity,
 } from '../../lib/cities';
-import { DAY_LABELS_PT } from '../../lib/deliveryCalc';
+import {
+  DAY_LABELS_PT,
+  DEFAULT_CITY_MAX_RADIUS_KM,
+  MIN_STORE_RADIUS_KM,
+  resolveEffectiveStoreRadiusKm,
+  revalidateDistanceTiersForRadius,
+  validateStoreRadiusAgainstLimits,
+} from '../../lib/deliveryCalc';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { formatPhoneBR, isValidPhoneBR, sanitizeText } from '../../lib/validators';
 import { DEFAULT_WHATSAPP_TEMPLATE } from '../../lib/whatsapp';
+import { useCity } from '../../contexts/CityContext';
 import {
   DayKey,
   DeliveryConfig,
@@ -54,6 +62,7 @@ export function DeliveryAndHoursSettings({
   store,
   onUpdated,
 }: DeliveryAndHoursSettingsProps) {
+  const { activeCities, getPlatformCityById } = useCity();
   const initialCityObj =
     (store.cityId ? findCityById(store.cityId) : undefined) ||
     inferStoreCityFromLegacy(store);
@@ -96,20 +105,26 @@ export function DeliveryAndHoursSettings({
   const [storeLat, setStoreLat] = useState<number>(store.lat ?? initialCityObj?.lat ?? -23.5535);
   const [storeLng, setStoreLng] = useState<number>(store.lng ?? initialCityObj?.lng ?? -46.6565);
 
-  const initialConfig: DeliveryConfig = store.deliveryConfig || {
-    mode: 'radius',
-    maxRadiusKm: 10,
-    neighborhoods: [
-      { id: 'nb-1', neighborhood: 'Centro', fee: 6.9, active: true },
-      { id: 'nb-2', neighborhood: 'Consolação', fee: 7.9, active: true },
-    ],
-    distanceTiers: [
-      { id: 'tier-1', upToKm: 3, fee: 5.9 },
-      { id: 'tier-2', upToKm: 7, fee: 9.9 },
-      { id: 'tier-3', upToKm: 12, fee: 14.9 },
-    ],
-    pickupEnabled: true,
-  };
+  const initialEffectiveRadius = resolveEffectiveStoreRadiusKm(store);
+  const initialConfig: DeliveryConfig = store.deliveryConfig
+    ? {
+        ...store.deliveryConfig,
+        maxRadiusKm: initialEffectiveRadius,
+      }
+    : {
+        mode: 'radius',
+        maxRadiusKm: initialEffectiveRadius,
+        neighborhoods: [
+          { id: 'nb-1', neighborhood: 'Centro', fee: 6.9, active: true },
+          { id: 'nb-2', neighborhood: 'Consolação', fee: 7.9, active: true },
+        ],
+        distanceTiers: [
+          { id: 'tier-1', upToKm: 3, fee: 5.9 },
+          { id: 'tier-2', upToKm: 7, fee: 9.9 },
+          { id: 'tier-3', upToKm: Math.min(12, initialEffectiveRadius), fee: 14.9 },
+        ],
+        pickupEnabled: true,
+      };
 
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfig>(initialConfig);
   const [operatingHours, setOperatingHours] = useState<Record<string, OperatingHourSlot>>(
@@ -125,14 +140,41 @@ export function DeliveryAndHoursSettings({
   const [errorMsg, setErrorMsg] = useState('');
 
   const missingCityOnStore = isStoreMissingCity(store);
+  const selectedCityDoc = getPlatformCityById(storeCityId);
+  const cityMaxKm = selectedCityDoc?.maxRadiusKm ?? DEFAULT_CITY_MAX_RADIUS_KM;
+  const radiusCheck = validateStoreRadiusAgainstLimits(
+    deliveryConfig.maxRadiusKm,
+    cityMaxKm,
+    undefined,
+    store.maxAllowedRadiusKm
+  );
+  const tierCheck = revalidateDistanceTiersForRadius(
+    deliveryConfig.distanceTiers,
+    deliveryConfig.maxRadiusKm
+  );
 
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSavedNotice('');
 
-    if (!storeCityId || !storeCity || !storeState) {
-      setErrorMsg('Selecione a cidade e o estado da loja na lista oficial (IBGE) para publicar no marketplace.');
+    const activeCityDoc = activeCities.find((c) => c.cityId === storeCityId);
+    if (!storeCityId || !storeCity || !storeState || !activeCityDoc) {
+      setErrorMsg(
+        'Selecione uma cidade sede ATIVA cadastrada pelo Master para publicar no marketplace.'
+      );
+      return;
+    }
+
+    if (!radiusCheck.valid) {
+      setErrorMsg(radiusCheck.error || 'Raio máximo de entrega inválido para esta cidade.');
+      return;
+    }
+
+    if (deliveryConfig.mode === 'distance_tiers' && tierCheck.hasExceeded) {
+      setErrorMsg(
+        `Existem faixas de km acima do raio de ${deliveryConfig.maxRadiusKm} km (${tierCheck.exceededTiers.map((t) => `${t.upToKm} km`).join(', ')}). Ajuste ou remova as faixas excedentes antes de salvar.`
+      );
       return;
     }
 
@@ -143,7 +185,12 @@ export function DeliveryAndHoursSettings({
 
     const digits = whatsapp.replace(/\D/g, '');
     const normalizedWhatsapp = digits.startsWith('55') ? digits : `55${digits}`;
-    const normalizedServed = buildServedCityIds(storeCityId, servedCityIds);
+    const activeSet = new Set(activeCities.map((c) => c.cityId));
+    const normalizedServed = buildServedCityIds(
+      storeCityId,
+      servedCityIds.filter((id) => activeSet.has(id))
+    );
+    const cleanRadius = Math.round(deliveryConfig.maxRadiusKm * 10) / 10;
 
     setSaving(true);
     try {
@@ -155,13 +202,17 @@ export function DeliveryAndHoursSettings({
         estimatedTimeMin: Math.max(5, Number(estimatedTimeMin) || 25),
         estimatedTimeMax: Math.max(10, Number(estimatedTimeMax) || 45),
         address: sanitizeText(storeAddress, 200),
-        city: sanitizeText(storeCity, 80),
-        state: storeState.toUpperCase().slice(0, 2),
-        cityId: storeCityId,
+        city: activeCityDoc.name,
+        state: activeCityDoc.state,
+        cityId: activeCityDoc.cityId,
         servedCityIds: normalizedServed,
         lat: storeLat,
         lng: storeLng,
-        deliveryConfig,
+        radiusKm: cleanRadius,
+        deliveryConfig: {
+          ...deliveryConfig,
+          maxRadiusKm: cleanRadius,
+        },
         operatingHours,
         whatsapp: normalizedWhatsapp.slice(0, VALIDATION_LIMITS.WHATSAPP_MAX),
         whatsappMessageTemplate: whatsappTemplate.slice(0, 2000),
@@ -296,8 +347,9 @@ export function DeliveryAndHoursSettings({
               />
             </div>
             <CityPickerField
-              label="Cidade sede da loja (IBGE)"
+              label="Cidade sede da loja (cidades ativas)"
               valueCityId={storeCityId}
+              onlyActiveCities={activeCities}
               required
               onSelect={(c) => {
                 setStoreCityId(c.cityId);
@@ -311,17 +363,19 @@ export function DeliveryAndHoursSettings({
           <ServedCitiesEditor
             primaryCityId={storeCityId}
             servedCityIds={servedCityIds}
+            onlyActiveCities={activeCities}
             onChange={setServedCityIds}
           />
 
           <div className="space-y-1.5">
             <p className="text-xs font-semibold flex items-center gap-1.5">
               <MapPin className="w-4 h-4 text-[#EA1D2C]" />
-              Localização exata da cozinha (usada no cálculo de km e raio)
+              Localização exata da cozinha (usada no cálculo de km e raio de {deliveryConfig.maxRadiusKm} km)
             </p>
             <AddressMapPicker
               lat={storeLat}
               lng={storeLng}
+              radiusKm={deliveryConfig.maxRadiusKm}
               heightClass="h-52"
               searchPlaceholder="Buscar endereço do estabelecimento..."
               onChangePosition={(picked) => {
@@ -330,7 +384,7 @@ export function DeliveryAndHoursSettings({
                 if (picked.formattedAddress) setStoreAddress(picked.formattedAddress);
                 if (picked.city) {
                   const matched = findCityByNameAndState(picked.city, picked.state);
-                  if (matched) {
+                  if (matched && activeCities.some((ac) => ac.cityId === matched.cityId)) {
                     setStoreCityId(matched.cityId);
                     setStoreCity(matched.city);
                     setStoreState(matched.state);
@@ -458,54 +512,85 @@ export function DeliveryAndHoursSettings({
             </div>
           )}
 
-          {(deliveryConfig.mode === 'radius' || deliveryConfig.mode === 'distance_tiers') && (
-            <div className="space-y-3">
-              <div className="max-w-xs">
-                <label className="block text-xs font-semibold mb-1">Raio máximo de entrega (km)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="1"
-                  max="50"
-                  value={deliveryConfig.maxRadiusKm}
-                  onChange={(e) =>
-                    setDeliveryConfig((prev) => ({
-                      ...prev,
-                      maxRadiusKm: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm font-mono"
-                />
-              </div>
+          {/* Active Radius Cap Notice across all fee modes */}
+          <div className="p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Raio máximo ativo:</strong> {deliveryConfig.maxRadiusKm} km (teto da cidade:{' '}
+              {radiusCheck.effectiveMaxKm} km). Regras por bairro e faixas de km se aplicam estritamente dentro deste raio.
+            </span>
+          </div>
 
-              {deliveryConfig.mode === 'distance_tiers' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold">Faixas de quilometragem</p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDeliveryConfig((prev) => ({
-                          ...prev,
-                          distanceTiers: [
-                            ...prev.distanceTiers,
-                            { id: `tier-${Date.now()}`, upToKm: 10, fee: 12.9 },
-                          ],
-                        }))
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#EA1D2C]"
+          <div className="space-y-3">
+            <div className="max-w-xs">
+              <label className="block text-xs font-semibold mb-1">
+                Raio máximo de entrega (km · mín. {MIN_STORE_RADIUS_KM}, máx. {radiusCheck.effectiveMaxKm})
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min={MIN_STORE_RADIUS_KM}
+                max={radiusCheck.effectiveMaxKm}
+                value={deliveryConfig.maxRadiusKm}
+                onChange={(e) =>
+                  setDeliveryConfig((prev) => ({
+                    ...prev,
+                    maxRadiusKm: Number(e.target.value),
+                  }))
+                }
+                className="w-full px-3.5 py-2 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm font-mono"
+              />
+              {!radiusCheck.valid && radiusCheck.error && (
+                <p className="text-[11px] font-semibold text-red-600 mt-1">{radiusCheck.error}</p>
+              )}
+            </div>
+
+            {deliveryConfig.mode === 'distance_tiers' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold">
+                    Faixas de quilometragem (limite até {deliveryConfig.maxRadiusKm} km)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeliveryConfig((prev) => ({
+                        ...prev,
+                        distanceTiers: [
+                          ...prev.distanceTiers,
+                          {
+                            id: `tier-${Date.now()}`,
+                            upToKm: Math.min(prev.maxRadiusKm, 10),
+                            fee: 12.9,
+                          },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#EA1D2C]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Adicionar faixa
+                  </button>
+                </div>
+                {tierCheck.hasExceeded && (
+                  <p className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                    Atenção: faixas destacadas em vermelho ultrapassam o raio máximo de {deliveryConfig.maxRadiusKm} km e devem ser ajustadas ou removidas.
+                  </p>
+                )}
+                {deliveryConfig.distanceTiers.map((tier, idx) => {
+                  const exceeds = tier.upToKm > deliveryConfig.maxRadiusKm;
+                  return (
+                    <div
+                      key={tier.id}
+                      className={`flex flex-wrap items-center gap-2 p-2 rounded-xl ${
+                        exceeds ? 'bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-900' : ''
+                      }`}
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      Adicionar faixa
-                    </button>
-                  </div>
-                  {deliveryConfig.distanceTiers.map((tier, idx) => (
-                    <div key={tier.id} className="flex items-center gap-2">
                       <span className="text-xs text-stone-500">Até</span>
                       <input
                         type="number"
                         step="0.5"
                         min="0.5"
+                        max={deliveryConfig.maxRadiusKm}
                         value={tier.upToKm}
                         onChange={(e) =>
                           setDeliveryConfig((prev) => ({
@@ -533,6 +618,11 @@ export function DeliveryAndHoursSettings({
                         }
                         className="w-24 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs font-mono"
                       />
+                      {exceeds && (
+                        <span className="text-[10px] font-bold text-red-600">
+                          Excede raio ({deliveryConfig.maxRadiusKm} km)
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -546,11 +636,11 @@ export function DeliveryAndHoursSettings({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 

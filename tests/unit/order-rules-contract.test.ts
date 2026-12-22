@@ -917,10 +917,13 @@ test('Invariantes de segurança preservadas: Anonymous Auth obrigatório, zero g
   assert.ok(rulesText.includes('hashing.sha256'), 'firestore.rules verifica hash SHA-256 do telefone no servidor');
   assert.ok(rulesText.includes("duration.value(1, 'h')"), 'firestore.rules valida janela horária no relógio do servidor (request.time)');
   assert.ok(rulesText.includes('isReleasingConfirmedOrderSlot'), 'firestore.rules permite liberar vaga somente na confirmação pela loja');
-  assert.ok(rulesText.includes("!('courierPayout' in incoming())"), 'Proíbe courierPayout em pedido web');
-  assert.ok(rulesText.includes("incoming().status == 'RECEBIDO'"), 'Exige status inicial RECEBIDO');
-  assert.ok(rulesText.includes("incoming().paymentStatus in ['pending', 'aguardando_comprovante']"), 'Restringe paymentStatus inicial');
-  assert.ok(rulesText.includes('isValidFirstOrderItem(incoming().storeId, incoming().items[0])'), 'Mantém validação de preço nas regras');
+  assert.ok(rulesText.includes("!('courierPayout' in d)"), 'Proíbe courierPayout em pedido web');
+  assert.ok(rulesText.includes("d.status == 'RECEBIDO'"), 'Exige status inicial RECEBIDO');
+  assert.ok(rulesText.includes("d.paymentStatus in ['pending', 'aguardando_comprovante']"), 'Restringe paymentStatus inicial');
+  assert.ok(
+    rulesText.includes('let item0 = d.items[0];') && rulesText.includes('isValidFirstOrderItem(d.storeId, item0)'),
+    'Mantém validação de preço nas regras'
+  );
   assert.ok(rulesText.includes('matchesCreatedOrderActor('), 'Usa amarração atômica de 1 getAfter() em private/idempotency/couponUsages');
   assert.ok(rulesText.includes('prod.variations is list'), 'Guarda null-safe para variations');
   assert.ok(rulesText.includes('prod.promoPrice is number'), 'Guarda null-safe para promoPrice');
@@ -1665,18 +1668,39 @@ test('12. Runtime rule safety guards (token claims, get/getAfter .data != null, 
   );
   assert.ok(
     rulesText.includes("'email' in request.auth.token &&") &&
-      rulesText.includes("request.auth.token.email == 'wesleiwilliamemprego@gmail.com'"),
-    'isMaster must guard email in request.auth.token'
+      rulesText.includes("request.auth.token.email.lower() == 'wesleiwilliamemprego@gmail.com'"),
+    'isMaster must guard email in request.auth.token (case-insensitive)'
   );
 
-  // 2) get()/getAfter() null-data guards prevent Null Value crashes when lookup docs do not exist
-  assert.ok(rulesText.includes('adminDoc != null && adminDoc.data != null'));
-  assert.ok(rulesText.includes('storeDoc != null && storeDoc.data != null'));
-  assert.ok(rulesText.includes('staffDoc != null &&'));
-  assert.ok(rulesText.includes('ordDoc != null &&'));
-  assert.ok(rulesText.includes('privDoc.data != null'));
-  assert.ok(rulesText.includes('uidLimit.data != null'));
-  assert.ok(rulesText.includes('phoneLimit.data != null'));
+  // 2) exists()/existsAfter() guards prevent Null Value crashes when lookup docs do not exist
+  assert.ok(rulesText.includes('return exists(p) && (!(\'active\' in get(p).data) || get(p).data.active == true);'));
+  assert.ok(rulesText.includes('return exists(p) && get(p).data.ownerId == request.auth.uid;'));
+  assert.ok(rulesText.includes('return exists(p) && isValidFirstOrderItemPriceData(get(p).data, item);'));
+  assert.ok(rulesText.includes('return existsAfter(ordPath) &&'));
+  assert.ok(rulesText.includes('return existsAfter(privPath) &&'));
+  assert.ok(rulesText.includes('existsAfter(uidPath) &&'));
+  assert.ok(rulesText.includes('existsAfter(phonePath) &&'));
+  assert.ok(rulesText.includes('d.financialSnapshot.shippingDiscountCents / 100.0'));
+  assert.ok(rulesText.includes('u >= prod.price - 0.01 && u <= prod.price + 0.01'));
+  assert.ok(!rulesText.includes('function toFloat('), 'toFloat wrapper must not inflate orders.create AST expression count');
+
+  // 2b) Unidirectional DAG (zero circular existsAfter <-> getAfter cycles across orders, private/customer, orderIdempotency, orderRateLimits)
+  const privateBlockIdx = rulesText.indexOf('match /private/{docId}');
+  const privateBlock = rulesText.slice(privateBlockIdx, privateBlockIdx + 1600);
+  const idempBlockIdx = rulesText.indexOf('match /orderIdempotency/{key}');
+  const idempBlock = rulesText.slice(idempBlockIdx, idempBlockIdx + 800);
+  assert.ok(
+    !privateBlock.includes('matchesCreatedOrderActor('),
+    'orders/{orderId}/private/customer.create must NOT loop back to getAfter(orders) (unidirectional DAG)'
+  );
+  assert.ok(
+    !idempBlock.includes('matchesCreatedOrderActor('),
+    'orderIdempotency.create must NOT loop back to getAfter(orders) (unidirectional DAG)'
+  );
+  assert.ok(
+    rulesText.includes('function matchesRateLimitOrderCreation(orderId, limitId) {\n      let privPath = /databases/$(database)/documents/orders/$(orderId)/private/customer;'),
+    'orderRateLimits must validate against leaf private/customer doc instead of looping back to orders'
+  );
 
   // 3) Clean let-bound path variables in hasValidWebPrivateAndRateLimits (no inline expression in path)
   assert.ok(rulesText.includes("let uidLimitId = 'uid_' + customerId;"));
@@ -1685,7 +1709,7 @@ test('12. Runtime rule safety guards (token claims, get/getAfter .data != null, 
 
   // 4) Coupon checkout increment branch comes BEFORE isMaster()/hasStorePermission inside allow update (0 get() lookups)
   const couponsBlockIdx = rulesText.indexOf('match /coupons/{couponId}');
-  const couponsBlock = rulesText.slice(couponsBlockIdx, couponsBlockIdx + 2600);
+  const couponsBlock = rulesText.slice(couponsBlockIdx, couponsBlockIdx + 3400);
   const couponUpdateBlock = couponsBlock.slice(couponsBlock.indexOf('allow update:'));
   const incIdx = couponUpdateBlock.indexOf('incoming().usedCount == existing().usedCount + 1');
   const manageIdx = couponUpdateBlock.indexOf("hasStorePermission(existing().storeId, 'manageCoupons')");
@@ -1741,6 +1765,61 @@ test('12. Runtime rule safety guards (token claims, get/getAfter .data != null, 
   assert.ok(diagIssues.some((m) => m.includes('customerPhoneHash')));
   assert.ok(diagIssues.some((m) => m.includes('courierPayout')));
   assert.ok(diagIssues.some((m) => m.includes('existsAfter')));
+});
+
+test('13. Firestore 1,000-expression budget guard on orders.create, orders.update, stores, and coupons.update', () => {
+  const ruleLines = rulesText.split('\n');
+  const countFnOpsAndCalls = (fnName: string): number => {
+    const idx = ruleLines.findIndex((l) => l.includes(`function ${fnName}(`));
+    assert.ok(idx >= 0, `Expected helper function ${fnName} in firestore.rules`);
+    let depth = 0;
+    let end = idx;
+    for (let j = idx; j < ruleLines.length; j++) {
+      for (const ch of ruleLines[j]) {
+        if (ch === '{') depth++;
+        if (ch === '}') depth--;
+      }
+      if (depth === 0 && j > idx) {
+        end = j;
+        break;
+      }
+    }
+    const chunk = ruleLines.slice(idx, end + 1).join('\n');
+    const ops = (chunk.match(/&&|\|\||==|!=|>=|<=|\bin\b|\bis\b|\.(?=[a-zA-Z])|!|\+|-|\*|\//g) || []).length;
+    const calls = (chunk.match(/[a-zA-Z_][a-zA-Z0-9_]*\(/g) || []).length;
+    return ops + calls;
+  };
+
+  const createTotal =
+    countFnOpsAndCalls('isValidOrderCreate') +
+    countFnOpsAndCalls('canCreateOrder') +
+    countFnOpsAndCalls('isValidFirstOrderItem') +
+    countFnOpsAndCalls('isValidFirstOrderItemPrice') +
+    countFnOpsAndCalls('hasValidWebPrivateAndRateLimits');
+  assert.ok(createTotal < 650, `orders.create ops+calls (${createTotal}) must stay well below Firestore 1,000-expression cap`);
+  assert.ok(countFnOpsAndCalls('isValidOrderUpdate') < 150, 'isValidOrderUpdate must stay lean');
+  assert.ok(countFnOpsAndCalls('isValidStore') < 250, 'isValidStore must stay well below 1,000-expression cap');
+
+  // isValidOrderCreate must strictly forbid post-creation fields in its hasOnly allowlist
+  const createFnStart = rulesText.indexOf('function isValidOrderCreate(');
+  const createFnEnd = rulesText.indexOf('function canCreateOrder(');
+  const createFnBlock = rulesText.slice(createFnStart, createFnEnd);
+  for (const forbiddenOnCreate of ['courierId', 'refunds', 'paymentReconciled', 'proofPhotoUrl', 'cancelReason']) {
+    assert.ok(
+      !createFnBlock.includes(`'${forbiddenOnCreate}'`),
+      `Post-creation field ${forbiddenOnCreate} must not be allowed in isValidOrderCreate`
+    );
+  }
+
+  // coupons.update fast-path must evaluate usedCount increment BEFORE full isValidCoupon
+  const couponsBlockIdx = rulesText.indexOf('match /coupons/{couponId}');
+  const couponUpdateBlock = rulesText.slice(
+    rulesText.indexOf('allow update:', couponsBlockIdx),
+    couponsBlockIdx + 2800
+  );
+  const incIdx = couponUpdateBlock.indexOf('incoming().usedCount == existing().usedCount + 1');
+  const fullValIdx = couponUpdateBlock.indexOf('isValidCoupon(incoming(), couponId)');
+  assert.ok(incIdx > 0 && fullValIdx > 0 && incIdx < fullValIdx, 'Coupon checkout increment must bypass full isValidCoupon');
 });
 
 console.log(`\nALL ${passed} ORDER RULES, ANONYMOUS AUTH & RATE-LIMIT CONTRACT TESTS PASSED!`);

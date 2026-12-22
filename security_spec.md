@@ -37,7 +37,8 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 | `/supportTickets/{id}` | — | C (`aberto`), R (próprio) | C, R (próprio) | C, R (próprio) | C, R (próprio) | C, R (próprio/loja) | C, R (próprio) | R, C, U, D |
 | `/auditLogs/{logId}` | — | — | — | C (loja) | R, C (loja) | R, C (loja) | — | R, C (imutável) |
 | `/supportAccessLogs/{id}` | — | — | — | — | — | R (loja) | — | R, C (imutável) |
-| `/cityInterestLeads/{leadId}` | C (`lgpdConsent == true`) | C (`lgpdConsent == true`) | C | C | C | C | C | R, C, D |
+| `/cityInterestLeads/{leadId}` | C (`lgpdConsent == true`) | C (`lgpdConsent == true`) | C | C | C | C | C | R, C, U (opt-out/notificado), D |
+| `/cities/{cityId}` | R | R | R | R | R | R | R | R, C, U (`manageMarketplace`), D negado |
 | `/clientErrors/{errorId}` | — | C (próprio `uid`) | C (próprio) | C (próprio) | C (próprio) | C (próprio) | C (próprio) | R (`get`/`list`), C (imutável) |
 | `/rateLimits/{limitId}` | — | — | — | — | — | — | — | — (Server/Admin SDK apenas) |
 
@@ -66,7 +67,7 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 5. **Logs Imutáveis**: `auditLogs`, `dispatchLogs`, `supportAccessLogs` e `clientErrors` proíbem `update` e `delete` por clientes.
 6. **Tokens FCM e Preferências Isoladas**: `users/{uid}/fcmTokens` e `users/{uid}/notificationPrefs` só podem ser lidos/gravados pelo próprio usuário ou Master; logout remove o token do dispositivo atual.
 7. **Rate Limit de Servidor**: `/rateLimits` bloqueia qualquer leitura/escrita cliente (uso exclusivo das Cloud Functions via Admin SDK).
-8. **Regra 1 — Isolamento por Cidade (IBGE)**: O marketplace, busca, banners e carteira filtram lojas diretamente na consulta Firestore (`where('status', '==', 'active')` + `where('servedCityIds', 'array-contains', cityId)`). Lojas sem cidade estruturada (`cityId`/`servedCityIds`) não aparecem no marketplace; checkout e `createOrder` (cliente e Cloud Function) rejeitam entregas fora de `servedCityIds`. Leads de interesse (`/cityInterestLeads`) exigem `lgpdConsent == true` e são legíveis exclusivamente pelo Master.
+8. **Regra 1 — Isolamento por Cidade (IBGE) e Raio de Entrega**: A coleção `/cities/{cityId}` (escrita restrita ao Master com `manageMarketplace`; `delete` sempre bloqueado para preservar histórico) controla quais cidades estão `ATIVA`, `EM_BREVE` ou `INATIVA`, além do teto `maxRadiusKm`. O cadastro valida obrigatoriamente código IBGE de 7 dígitos, nome oficial e UF contra o catálogo completo do IBGE (5.571 municípios, com CSP `connect-src` liberado para `servicodados.ibge.gov.br`), além de verificar por geocodificação reversa se as coordenadas pertencem ao mesmo município. A geolocalização do cliente identifica estritamente o município real (`administrative_area_level_2` + `administrative_area_level_1`, nunca `locality` de distrito/bairro e nunca substituição pela cidade ativa mais próxima), exige confirmação explícita em caso de baixa precisão (>5 km) e mantém o isolamento nas consultas Firestore (`where('status', '==', 'active')` + `where('servedCityIds', 'array-contains', cityId)`). Lojas só podem configurar cidade sede `ATIVA` (com pino verificado no mesmo município) e `radiusKm` / `deliveryConfig.maxRadiusKm` respeitando o teto `cities/{cityId}.maxRadiusKm` (e eventual `maxAllowedRadiusKm`), exigindo permissão `editDeliveryArea` (ou Dono/Master). Checkout e `createOrder` (cliente e Cloud Function) rejeitam entregas fora de `servedCityIds` ou além de `radiusKm`, sem adicionar nenhum `get()`/`exists()` em `orders.create`. Leads de interesse (`/cityInterestLeads`) exigem `lgpdConsent == true`, respeitam `optedOut` e são legíveis/gerenciáveis exclusivamente pelo Master.
 9. **Regra 2 — Isolamento Estrito do Perfil Cliente**: Papéis vêm exclusivamente de documentos verificados no servidor (`/admins/{uid}`, `/stores/{id}.ownerId`, `/stores/{id}/staff/{uid}` ativo, `/couriers/{uid}` aprovado), nunca de `users/{uid}.role`. Listeners em tempo real revogam acesso imediatamente após remoção/bloqueio. Lançamentos financeiros manuais (`source == 'manual'`) exigem `manageExpenses`; funcionários limitados e clientes puros são bloqueados tanto nas rotas/chunks (`restricted-*` fora do precache PWA) quanto nas Security Rules.
 
 ---
@@ -94,7 +95,10 @@ Legenda: **R** = Read (`get`/`list`), **C** = Create, **U** = Update, **D** = De
 19. Usuário falsificando `uid` de terceiros ao registrar `clientErrors` ou tentando ler/escrever em `rateLimits`.
 20. Cliente puro tentando ler/escrever `financialEntries`, `cashRegisters`, `stores/{id}/staff`, `platformInvoices`, ou se auto-promover em `/admins/{uid}` ou `/stores/{id}/staff/{uid}` sem convite válido.
 21. Atendente limitado (sem `viewFinancial`/`manageExpenses`/`manageCoupons`/`editMenu`) tentando ler/gravar lançamentos manuais financeiros, cupons ou cardápio, ou acessar dados de outra loja (Loja B).
-22. Criação de `cityInterestLeads` sem `lgpdConsent == true` ou leitura da lista de leads por não-Master.
+22. Criação de `cityInterestLeads` sem `lgpdConsent == true` ou leitura/edição da lista de leads por não-Master.
+23. Cliente ou lojista tentando criar, atualizar ou excluir documentos em `/cities/{cityId}` (e qualquer tentativa de `delete` em `/cities/{cityId}`, bloqueada inclusive para preservar lojas e histórico).
+24. Dono ou gerente tentando salvar `stores/{storeId}` com `radiusKm` ou `deliveryConfig.maxRadiusKm` acima de `cities/{cityId}.maxRadiusKm` (ou acima de `maxAllowedRadiusKm`), ou vinculando a loja a uma cidade com status `EM_BREVE`/`INATIVA`.
+25. Funcionário sem permissão `editDeliveryArea` (ex.: Atendente/Cozinha ou Gerente sem essa flag) tentando alterar `radiusKm`, `cityId`, `servedCityIds`, `address`, `lat`, `lng`, `distanceMode` ou `deliveryConfig`.
 
 ---
 

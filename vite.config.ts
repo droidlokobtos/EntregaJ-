@@ -6,7 +6,25 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const pkgJsonPath = path.resolve(__dirname, 'package.json');
+  let rawPkgVersion = '1.0.0';
+  try {
+    const parsed = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string };
+    if (parsed.version && parsed.version !== '0.0.0') {
+      rawPkgVersion = parsed.version;
+    }
+  } catch {
+    // fallback to 1.0.0
+  }
+  const appVersion = (process.env.VITE_APP_VERSION || rawPkgVersion).replace(/^v/i, '');
+  const buildDateIso = new Date().toISOString();
+  const enablePwaInDev = process.env.VITE_ENABLE_PWA_DEV === 'true';
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_BUILD_DATE__: JSON.stringify(buildDateIso),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -77,6 +95,11 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          // Prompt mode: wait for explicit SKIP_WAITING from the UI, then claim clients immediately
+          // so controllerchange fires reliably without losing user state.
+          skipWaiting: false,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
             '**/restricted-*.js',
@@ -136,7 +159,9 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // Disabled by default in DEV / AI Studio iframe preview to prevent false SW update loops.
+          // Production builds always register the Service Worker normally.
+          enabled: enablePwaInDev,
           type: 'module',
         },
       }),

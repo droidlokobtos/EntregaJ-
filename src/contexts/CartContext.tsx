@@ -10,6 +10,9 @@ export interface CartStoreSnapshot {
   minOrderValue: number;
   deliveryFeeBase: number;
   allowScheduledOrders: boolean;
+  cityId?: string;
+  servedCityIds?: string[];
+  radiusKm?: number;
 }
 
 interface StoredCartState {
@@ -62,6 +65,9 @@ function toStoreSnapshot(store: Store | CartStoreSnapshot): CartStoreSnapshot {
     minOrderValue: Number(store.minOrderValue ?? 0),
     deliveryFeeBase: Number(store.deliveryFeeBase ?? 0),
     allowScheduledOrders: Boolean(store.allowScheduledOrders),
+    cityId: store.cityId,
+    servedCityIds: store.servedCityIds,
+    radiusKm: store.radiusKm ?? store.deliveryConfig?.maxRadiusKm,
   };
 }
 

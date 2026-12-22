@@ -20,7 +20,11 @@ import { useCart } from '../contexts/CartContext';
 import { useCity } from '../contexts/CityContext';
 import { doesStoreServeCity, formatCityLabel } from '../lib/cities';
 import { listStoreAutoPromotions } from '../lib/couponService';
-import { isCategoryVisibleNow, isStoreCurrentlyOpen } from '../lib/deliveryCalc';
+import {
+  isCategoryVisibleNow,
+  isStoreCurrentlyOpen,
+  resolveEffectiveStoreRadiusKm,
+} from '../lib/deliveryCalc';
 import { getDevE2EData } from '../lib/e2eHarness';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -475,6 +479,8 @@ export function StorePublicPage() {
                 <span>Taxa base: {formatCurrencyBRL(store.deliveryFeeBase ?? 0)}</span>
                 <span aria-hidden="true">·</span>
                 <span>Mínimo: {formatCurrencyBRL(store.minOrderValue ?? 0)}</span>
+                <span aria-hidden="true">·</span>
+                <span>Entrega até {resolveEffectiveStoreRadiusKm(store)} km</span>
               </div>
             </div>
 

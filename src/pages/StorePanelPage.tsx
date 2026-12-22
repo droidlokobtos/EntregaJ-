@@ -43,6 +43,7 @@ import { MenuManager } from '../components/panel/MenuManager';
 import { OrdersKanbanPanel } from '../components/panel/OrdersKanbanPanel';
 import { PaymentsConfigPanel } from '../components/panel/PaymentsConfigPanel';
 import { StoreCouriersPanel } from '../components/panel/StoreCouriersPanel';
+import { StoreCoverageAreaPanel } from '../components/panel/StoreCoverageAreaPanel';
 import { StoreSubscriptionPanel } from '../components/panel/StoreSubscriptionPanel';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { StoreOnboardingChecklist } from '../components/OnboardingChecklist';
@@ -100,8 +101,18 @@ export function StorePanelPage() {
     hasPermission('editStoreTheme') ||
     isMaster;
 
+  const canSeeDeliveryConfig =
+    hasPermission('editDeliveryArea') ||
+    hasPermission('editStoreTheme') ||
+    hasPermission('manageCouriers') ||
+    hasPermission('editMenu') ||
+    isMaster;
+
   const deriveSectionFromPath = useCallback((): PanelSection => {
     if (isDelinquentLocked) return 'subscription';
+    if (location.pathname.startsWith('/painel/configuracoes') && canSeeDeliveryConfig) {
+      return 'delivery';
+    }
     if (location.pathname.startsWith('/painel/pedidos') && hasPermission('viewOrders')) {
       return 'orders';
     }
@@ -132,9 +143,18 @@ export function StorePanelPage() {
     if (hasPermission('viewOrders')) return 'orders';
     if (hasPermission('editMenu')) return 'menu';
     return 'team';
-  }, [canSeeFinancial, canSeePayments, hasPermission, isDelinquentLocked, isMaster, location.pathname]);
+  }, [
+    canSeeDeliveryConfig,
+    canSeeFinancial,
+    canSeePayments,
+    hasPermission,
+    isDelinquentLocked,
+    isMaster,
+    location.pathname,
+  ]);
 
   const [section, setSection] = useState<PanelSection>(deriveSectionFromPath);
+  const [configSubTab, setConfigSubTab] = useState<'coverage' | 'fees_hours'>('coverage');
 
   useEffect(() => {
     if (location.pathname.startsWith('/painel/plano')) {
@@ -148,7 +168,9 @@ export function StorePanelPage() {
       }
       return;
     }
-    if (location.pathname.startsWith('/painel/pedidos') && hasPermission('viewOrders')) {
+    if (location.pathname.startsWith('/painel/configuracoes') && canSeeDeliveryConfig) {
+      setSection('delivery');
+    } else if (location.pathname.startsWith('/painel/pedidos') && hasPermission('viewOrders')) {
       setSection('orders');
     } else if (location.pathname.startsWith('/painel/pagamentos') && canSeePayments) {
       setSection('payments');
@@ -163,7 +185,15 @@ export function StorePanelPage() {
     } else if (location.pathname.startsWith('/painel/financeiro') && canSeeFinancial) {
       setSection('financial');
     }
-  }, [canSeeFinancial, canSeePayments, isDelinquentLocked, location.pathname, hasPermission, navigate]);
+  }, [
+    canSeeDeliveryConfig,
+    canSeeFinancial,
+    canSeePayments,
+    isDelinquentLocked,
+    location.pathname,
+    hasPermission,
+    navigate,
+  ]);
 
   const handleSelectSection = (next: PanelSection) => {
     if (isDelinquentLocked && next !== 'subscription') {
@@ -172,7 +202,9 @@ export function StorePanelPage() {
       return;
     }
     setSection(next);
-    if (next === 'orders') {
+    if (next === 'delivery') {
+      navigate('/painel/configuracoes');
+    } else if (next === 'orders') {
       navigate('/painel/pedidos');
     } else if (next === 'payments') {
       navigate('/painel/pagamentos');
@@ -437,14 +469,11 @@ export function StorePanelPage() {
     },
     {
       id: 'delivery',
-      label: 'Entrega & WhatsApp',
+      label: 'Configurações & Entrega',
       shortLabel: 'Entrega',
       icon: <Truck className="w-4 h-4" />,
       iconComponent: Truck,
-      allowed:
-        hasPermission('editStoreTheme') ||
-        hasPermission('manageCouriers') ||
-        hasPermission('editMenu'),
+      allowed: canSeeDeliveryConfig || isOwnerOrMaster,
     },
     {
       id: 'team',
@@ -656,10 +685,47 @@ export function StorePanelPage() {
         )}
 
         {!isDelinquentLocked && section === 'delivery' && (
-          <DeliveryAndHoursSettings
-            store={activeStore}
-            onUpdated={refreshSessionData}
-          />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 p-1.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl w-fit">
+              <button
+                type="button"
+                data-testid="config-tab-coverage"
+                onClick={() => setConfigSubTab('coverage')}
+                className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                  configSubTab === 'coverage'
+                    ? 'bg-[#EA1D2C] text-white'
+                    : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                Área de atendimento
+              </button>
+              <button
+                type="button"
+                data-testid="config-tab-fees-hours"
+                onClick={() => setConfigSubTab('fees_hours')}
+                className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                  configSubTab === 'fees_hours'
+                    ? 'bg-[#EA1D2C] text-white'
+                    : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                Taxas, horários & WhatsApp
+              </button>
+            </div>
+
+            {configSubTab === 'coverage' ? (
+              <StoreCoverageAreaPanel
+                store={activeStore}
+                canEdit={isOwnerOrMaster || hasPermission('editDeliveryArea')}
+                onUpdated={refreshSessionData}
+              />
+            ) : (
+              <DeliveryAndHoursSettings
+                store={activeStore}
+                onUpdated={refreshSessionData}
+              />
+            )}
+          </div>
         )}
 
         {!isDelinquentLocked && section === 'coupons' && hasPermission('manageCoupons') && (

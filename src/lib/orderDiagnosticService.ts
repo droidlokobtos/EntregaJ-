@@ -336,10 +336,11 @@ export function analyzeRuleConditions(params: {
     ) {
       issues.push('isValidOrderPrivateCustomer: customerPhone deve ter entre 8 e 24 caracteres.');
     }
-    if (isolated) {
-      issues.push(
-        'Dependência atômica esperada no modo isolado: private/customer.create exige matchesCreatedOrderActor -> getAfter(orders/{orderId}) existindo na mesma transação.'
-      );
+    if (orderSource === 'web' && typeof payload.customerId === 'string' && payload.customerId !== authState.uid) {
+      issues.push('private/customer.create (web): customerId != request.auth.uid (isCustomerSelf falhou).');
+    }
+    if (orderSource === 'manual' && !isVerified) {
+      issues.push('private/customer.create (manual): isVerifiedUser() falhou.');
     }
   } else if (target === 'idempotency') {
     const missing = IDEMP_KEYS.filter((k) => !(k in payload) || payload[k] === undefined);
@@ -350,10 +351,8 @@ export function analyzeRuleConditions(params: {
     if (extra.length > 0) {
       issues.push(`isValidOrderIdempotency.hasOnly — campos extras: ${extra.join(', ')}.`);
     }
-    if (isolated) {
-      issues.push(
-        'Dependência atômica esperada no modo isolado: orderIdempotency.create exige matchesCreatedOrderActor -> getAfter(orders/{orderId}) na mesma transação.'
-      );
+    if (orderSource === 'web' && typeof payload.customerId === 'string' && payload.customerId !== authState.uid) {
+      issues.push('orderIdempotency.create (web): customerId != request.auth.uid (isCustomerSelf falhou).');
     }
   } else if (target === 'store_counter') {
     const extra = keys.filter((k) => !COUNTER_KEYS.includes(k));
@@ -379,7 +378,7 @@ export function analyzeRuleConditions(params: {
     }
     if (isolated) {
       issues.push(
-        'Dependência atômica esperada no modo isolado: orderRateLimits exige matchesRateLimitOrderCreation -> getAfter(orders/{lastOrderId}) na mesma transação.'
+        'Dependência atômica esperada no modo isolado: orderRateLimits exige matchesRateLimitOrderCreation -> getAfter(orders/{lastOrderId}/private/customer) na mesma transação.'
       );
     }
   } else if (target === 'coupon_usage') {

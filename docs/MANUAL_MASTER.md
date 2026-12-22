@@ -12,10 +12,18 @@ Dentro da coleção `/admins/{uid}`, cada membro Master possui um subpapel com p
 
 ---
 
-## 2. Aprovação de Lojas, Cidades IBGE e Entregadores
-- **Novas lojas e cidades estruturadas:** revise nome, slug `/r/:slug`, **Cidade IBGE (`cityId`)**, cidades atendidas (`servedCityIds`), WhatsApp e endereço. Toda loja nova inicia com **30 dias grátis** (configurável) e todos os módulos liberados (sem travas por plano). Lojas sem cidade estruturada geram alerta automático no topo de **Lojas** (com ação de migração em 1 clique) e não aparecem no marketplace até correção.
-- **Filtro por cidade e Lista de espera:** filtre os indicadores da **Visão Geral** e a listagem de **Lojas** por cidade. Em `/master → Marketplace`, ative ou pause cidades pelo código IBGE (`activeCityIds`), configure banners segmentados por cidade e acompanhe os interessados cadastrados via **Lista de espera** (`/cityInterestLeads`, com consentimento LGPD) para liberar novas praças em 1 clique.
-- **Entregadores da plataforma:** aprove ou bloqueie entregadores freelancers em `/master → Entregadores`. Somente entregadores com status `APROVADO` entram na fila FIFO; cadastros `PENDENTE` visualizam apenas a tela neutra de análise.
+## 2. Gestão de Cidades (`/master/cidades`), Lojas e Entregadores
+- **Cadastro e governança de cidades (`/master/cidades`):** gerencie todas as praças da plataforma na coleção `/cities/{cityId}` com base no catálogo oficial completo do IBGE (todos os 5.571 municípios do Brasil, carregados sob demanda com atualização em segundo plano via `servicodados.ibge.gov.br`).
+  - **Validação bidirecional obrigatória:** busque por nome + UF (ex.: *"Barretos SP"*) ou digite o código IBGE de 7 dígitos (códigos de 6 dígitos são convertidos automaticamente para 7 dígitos com aviso). O sistema consulta o catálogo oficial/API do IBGE, exibe o card de resumo validado (nome oficial, UF, código IBGE e região) e bloqueia divergências (ex.: código de outro município) ou cidades duplicadas.
+  - **Conferência geográfica do centro:** as coordenadas do centro são obtidas por geocodificação e validadas por geocodificação reversa para confirmar que o pino cai dentro do mesmo município (mesmo código IBGE); pontos fora do município bloqueiam o salvamento até correção no mapa.
+- **Rotina "Auditar cidades":** clique em **Auditar cidades** em `/master/cidades` para comparar `cityId`, `name`, `state`, `servedCityIds` e (opcionalmente) coordenadas de todas as cidades e lojas contra o catálogo oficial do IBGE. Divergências aparecem listadas com botão assistido **Corrigir** (registrando trilha em `auditLogs`).
+- **Efeitos do status da cidade:**
+  - `ATIVA`: aparece no marketplace, libera o cadastro de novas lojas na cidade e exibe todas as lojas ativas da praça.
+  - `EM_BREVE` ou `INATIVA`: oculta automaticamente as lojas da vitrine do marketplace e exibe a tela personalizada *"Ainda não chegamos em [Cidade]"* (com mensagem, data de lançamento, botão opcional *"Ver lojas em [cidade ativa mais próxima]"* sem troca automática e formulário da **Lista de espera** com consentimento LGPD). As lojas existentes são preservadas e o Master continua vendo tudo no painel.
+  - **Integridade histórica:** cidades com histórico não são excluídas permanentemente — utilize **Inativar** (com confirmação exibindo quantas lojas serão ocultadas).
+- **Configuração global de raio e migração segura:** ajuste o raio padrão inicial (`defaultStoreRadiusKm`), o teto absoluto da plataforma (`absoluteMaxRadiusKm`) e se lojas podem atender cidades vizinhas ativas dentro do raio (`allowRadiusBeyondCityLimits`). Lojas legadas sem `radiusKm` podem ser migradas em 1 clique preservando sua área atual (mínimo de 5 km).
+- **Lista de espera e lançamento (LGPD):** clique em **Lista de espera** em qualquer cidade para visualizar os interessados, marcar opt-out (*Não contatar*), exportar CSV ou abrir links individuais de aviso via WhatsApp (somente para quem deu consentimento LGPD e não optou por sair).
+- **Novas lojas e entregadores:** toda loja nova precisa escolher uma cidade `ATIVA` cadastrada pelo Master (com conferência do pino da loja contra a cidade sede escolhida) e inicia com **30 dias grátis**. Entregadores da plataforma só entram na fila FIFO após aprovação (`APROVADO`) em `/master → Entregadores`.
 
 ---
 

@@ -46,6 +46,8 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
     detectCityByGeolocation,
     geoBusy,
     geoError,
+    clearGeoError,
+    platformCities,
   } = useCity();
 
   const [globalCfg, setGlobalCfg] = useState<PlatformGlobalConfig | null>(null);
@@ -66,7 +68,10 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
     void getPlatformGlobalConfig().then(setGlobalCfg);
   }, []);
 
-  const activeCityIds = useMemo(() => resolveActiveCityIds(globalCfg), [globalCfg]);
+  const activeCityIds = useMemo(
+    () => resolveActiveCityIds(globalCfg, platformCities),
+    [globalCfg, platformCities]
+  );
 
   const handleCookieDecision = (allowAnalytics: boolean) => {
     try {
@@ -188,13 +193,18 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
       {/* Global City Selector Modal */}
       <CitySelectorModal
         open={selectorOpen}
-        onClose={() => setSelectorOpen(false)}
+        onClose={() => {
+          clearGeoError();
+          setSelectorOpen(false);
+        }}
         selectedCity={selectedCity}
         activeCityIds={activeCityIds}
+        platformCities={platformCities}
         geoBusy={geoBusy}
         geoError={geoError}
+        onClearGeoError={clearGeoError}
         onSelectCity={(city) => {
-          setSelectedCity(city);
+          setSelectedCity(city, { source: 'manual', confirmed: true });
           setSelectorOpen(false);
         }}
         onUseGeolocation={detectCityByGeolocation}

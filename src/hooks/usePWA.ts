@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useRegisterSW } from 'virtual:pwa-register/react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { getPWAUpdateController, ManualCheckOutcome } from '../lib/pwaUpdateManager';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -111,27 +111,37 @@ export function usePWAInstall() {
 }
 
 export function usePWAUpdate() {
-  const {
-    needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
-  } = useRegisterSW({
-    onRegisterError(error) {
-      console.warn('Registro do Service Worker ignorado:', error);
-    },
-  });
+  const controller = getPWAUpdateController();
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot
+  );
 
   const applyUpdate = useCallback(async () => {
-    await updateServiceWorker(true);
-  }, [updateServiceWorker]);
+    await controller.applyUpdate();
+  }, [controller]);
+
+  const forceReload = useCallback(async () => {
+    await controller.forceReloadClearingShellCache();
+  }, [controller]);
 
   const dismissUpdate = useCallback(() => {
-    setNeedRefresh(false);
-  }, [setNeedRefresh]);
+    controller.dismissUpdate();
+  }, [controller]);
+
+  const checkForUpdate = useCallback(
+    async (options?: { force?: boolean }): Promise<ManualCheckOutcome> =>
+      controller.checkForUpdate(options),
+    [controller]
+  );
 
   return {
-    needRefresh,
+    ...state,
     applyUpdate,
+    forceReload,
     dismissUpdate,
+    checkForUpdate,
   };
 }
 

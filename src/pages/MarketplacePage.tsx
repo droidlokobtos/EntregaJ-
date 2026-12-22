@@ -3,10 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   CheckCircle2,
-  ChevronDown,
-  LocateFixed,
   MapPin,
+  Navigation,
   Search,
   Send,
   Sparkles,
@@ -14,7 +14,12 @@ import {
   Store as StoreIcon,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { isCityActiveInPlatform, isStoreMissingCity } from '../lib/cities';
+import {
+  findNearestActivePlatformCity,
+  isCityActiveInPlatform,
+  isStoreMissingCity,
+  platformCityToCatalogItem,
+} from '../lib/cities';
 import { isStoreCurrentlyOpen } from '../lib/deliveryCalc';
 import { getDevE2EData } from '../lib/e2eHarness';
 import { formatCentsBRL } from '../lib/money';
@@ -43,11 +48,31 @@ export function MarketplacePage() {
   } = useAuth();
   const {
     selectedCity,
+    citySource,
+    pendingGeoConfirmation,
+    confirmDetectedCity,
+    dismissGeoConfirmation,
+    setSelectedCity,
     setSelectorOpen,
-    detectCityByGeolocation,
-    geoBusy,
-    geoError,
+    platformCities,
+    activeCities,
+    getPlatformCityById,
   } = useCity();
+
+  const selectedPlatformCity = getPlatformCityById(selectedCity.cityId);
+
+  const nearestActiveSuggestion = useMemo(() => {
+    const byCoords = findNearestActivePlatformCity(
+      selectedCity.lat,
+      selectedCity.lng,
+      platformCities,
+      selectedCity.cityId
+    );
+    if (byCoords) return byCoords;
+    const fallbackActive = activeCities.find((c) => c.cityId !== selectedCity.cityId);
+    if (fallbackActive) return { city: fallbackActive, distanceKm: null as number | null };
+    return null;
+  }, [selectedCity.lat, selectedCity.lng, selectedCity.cityId, platformCities, activeCities]);
 
   const [stores, setStores] = useState<Store[]>([]);
   const [cityReleased, setCityReleased] = useState(true);
@@ -82,7 +107,7 @@ export function MarketplacePage() {
       const gCfg = devFixture?.platformConfig || (await getPlatformGlobalConfig());
       setPlatformConfig(gCfg);
 
-      const released = isCityActiveInPlatform(selectedCity.cityId, gCfg);
+      const released = isCityActiveInPlatform(selectedCity.cityId, gCfg, platformCities);
       setCityReleased(released);
 
       if (!released) {
@@ -127,7 +152,7 @@ export function MarketplacePage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCity.cityId]);
+  }, [selectedCity.cityId, platformCities]);
 
   useEffect(() => {
     void fetchMarketplace();
@@ -240,55 +265,114 @@ export function MarketplacePage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
-      {/* Visible City Selector Bar at Top of Home */}
-      <section
-        aria-label="Cidade selecionada"
-        className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#EA1D2C] flex items-center justify-center shrink-0">
-            <MapPin className="w-4 h-4" />
+      {/* Clean Single-Action City Bar at Top of Home */}
+      <div className="space-y-2.5">
+        <section
+          aria-label="Cidade selecionada"
+          data-testid="home-city-bar"
+          className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2.5"
+        >
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#EA1D2C] flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p
+                data-testid="home-city-title"
+                className="font-display text-sm sm:text-base font-extrabold text-stone-900 dark:text-white truncate"
+              >
+                Lojas em {selectedCity.city} - {selectedCity.state}
+              </p>
+              <p
+                data-testid="home-city-subtitle"
+                className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 truncate"
+              >
+                {citySource === 'geolocation'
+                  ? 'definida pela sua localização'
+                  : citySource === 'address'
+                    ? 'definida pelo seu endereço'
+                    : 'escolhida por você'}
+                {isCityEmpty ? ' · Fora da área? Veja outras cidades' : ''}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">
-              Mostrando lojas em
-            </p>
-            <button
-              type="button"
-              data-testid="home-city-selector-btn"
-              onClick={() => setSelectorOpen(true)}
-              className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base font-extrabold text-stone-900 dark:text-white hover:text-[#EA1D2C] transition-colors text-left"
-            >
-              <span className="truncate">
-                {selectedCity.city} - {selectedCity.state}
-              </span>
-              <ChevronDown className="w-4 h-4 text-[#EA1D2C] shrink-0" />
-            </button>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 max-md:w-full">
           <button
             type="button"
-            onClick={() => void detectCityByGeolocation()}
-            disabled={geoBusy}
-            className="max-md:flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] max-md:min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#EA1D2C] disabled:opacity-60"
-          >
-            <LocateFixed className="w-3.5 h-3.5 text-[#EA1D2C]" />
-            {geoBusy ? 'Localizando...' : 'Usar minha localização'}
-          </button>
-          <button
-            type="button"
+            data-testid="home-city-selector-btn"
             onClick={() => setSelectorOpen(true)}
-            className="max-md:flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] max-md:min-h-[44px] rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-bold hover:opacity-90"
+            className="shrink-0 inline-flex items-center justify-center px-3.5 sm:px-4 py-2 min-h-[44px] rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-bold hover:opacity-90 transition-opacity whitespace-nowrap"
           >
             Trocar cidade
           </button>
-        </div>
-        {geoError && (
-          <p className="w-full text-xs text-red-600 dark:text-red-400">{geoError}</p>
+        </section>
+
+        {/* Visible Confirmation Banner after Geolocation Detection */}
+        {pendingGeoConfirmation && (
+          <section
+            role="status"
+            data-testid="geo-confirmation-banner"
+            className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              pendingGeoConfirmation.isImprecise
+                ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+                : 'bg-stone-50 dark:bg-stone-900 border-stone-200 dark:border-stone-700 text-stone-900 dark:text-stone-100'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              {pendingGeoConfirmation.isImprecise ? (
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              ) : (
+                <Navigation className="w-4 h-4 text-[#EA1D2C] shrink-0 mt-0.5" />
+              )}
+              <div className="text-xs sm:text-sm leading-snug">
+                {pendingGeoConfirmation.isImprecise ? (
+                  <>
+                    <p className="font-bold">
+                      Localização aproximada (precisão de ~
+                      {((pendingGeoConfirmation.accuracyMeters || 5000) / 1000).toFixed(1)} km).
+                    </p>
+                    <p className="text-xs opacity-90 mt-0.5">
+                      Detectamos{' '}
+                      <strong>
+                        {pendingGeoConfirmation.city.city} - {pendingGeoConfirmation.city.state}
+                      </strong>{' '}
+                      (pode ser estimativa por IP ou VPN). Confirme se está correto ou troque
+                      manualmente.
+                    </p>
+                  </>
+                ) : (
+                  <p>
+                    Detectamos que você está em{' '}
+                    <strong>
+                      {pendingGeoConfirmation.city.city} - {pendingGeoConfirmation.city.state}
+                    </strong>
+                    . Está correto?
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="geo-confirm-btn"
+                onClick={confirmDetectedCity}
+                className="max-sm:flex-1 px-3.5 py-2 min-h-[40px] rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
+              >
+                Confirmar
+              </button>
+              <button
+                type="button"
+                data-testid="geo-change-btn"
+                onClick={dismissGeoConfirmation}
+                className="max-sm:flex-1 px-3.5 py-2 min-h-[40px] rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-800 dark:text-stone-100 text-xs font-bold hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors"
+              >
+                Trocar
+              </button>
+            </div>
+          </section>
         )}
-      </section>
+      </div>
 
       {/* Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl bg-stone-900 text-white border border-stone-800">
@@ -505,20 +589,58 @@ export function MarketplacePage() {
             className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 sm:p-10 space-y-6"
           >
             <div className="text-center max-w-xl mx-auto space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-red-50 dark:bg-red-950/40 text-[#EA1D2C] mx-auto flex items-center justify-center">
-                <MapPin className="w-6 h-6" />
-              </div>
+              {selectedPlatformCity?.comingSoonImageUrl ? (
+                <div className="w-full max-w-md mx-auto aspect-[16/9] rounded-2xl overflow-hidden border border-stone-200 dark:border-stone-800 mb-2">
+                  <img
+                    src={selectedPlatformCity.comingSoonImageUrl}
+                    alt={`Em breve em ${selectedCity.city}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              ) : (
+                <div className="w-12 h-12 rounded-2xl bg-red-50 dark:bg-red-950/40 text-[#EA1D2C] mx-auto flex items-center justify-center">
+                  <MapPin className="w-6 h-6" />
+                </div>
+              )}
               <h3 className="font-display text-xl sm:text-2xl font-extrabold">
                 Ainda não chegamos em {selectedCity.city} - {selectedCity.state}
               </h3>
+              {selectedPlatformCity?.status === 'EM_BREVE' && selectedPlatformCity.launchDate && (
+                <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Previsão de lançamento:{' '}
+                  {selectedPlatformCity.launchDate.split('-').reverse().join('/')}
+                </p>
+              )}
               <p className="text-sm text-stone-600 dark:text-stone-400">
-                No momento ainda não temos estabelecimentos ativos atendendo esta cidade. Você pode escolher outra cidade ou deixar seu contato para ser avisado quando inaugurarmos por aí.
+                {selectedPlatformCity?.comingSoonMessage?.trim() ||
+                  'No momento ainda não temos estabelecimentos ativos atendendo esta cidade. Você pode escolher outra cidade ou deixar seu contato para ser avisado quando inaugurarmos por aí.'}
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                {nearestActiveSuggestion && (
+                  <button
+                    type="button"
+                    data-testid="see-nearest-active-city-btn"
+                    onClick={() =>
+                      setSelectedCity(platformCityToCatalogItem(nearestActiveSuggestion.city), {
+                        source: 'manual',
+                        confirmed: true,
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-bold hover:bg-red-700 transition-colors"
+                  >
+                    <StoreIcon className="w-4 h-4" />
+                    Ver lojas em {nearestActiveSuggestion.city.name} -{' '}
+                    {nearestActiveSuggestion.city.state}
+                    {typeof nearestActiveSuggestion.distanceKm === 'number'
+                      ? ` (~${Math.round(nearestActiveSuggestion.distanceKm)} km)`
+                      : ''}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectorOpen(true)}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl bg-[#EA1D2C] text-white text-sm font-bold hover:bg-red-700"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 text-sm font-bold hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
                 >
                   <MapPin className="w-4 h-4" />
                   Escolher outra cidade

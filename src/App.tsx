@@ -160,6 +160,14 @@ export default function App() {
                         </ProtectedRoute>
                       }
                     />
+                    <Route
+                      path="/master/cidades"
+                      element={
+                        <ProtectedRoute requireAuth requireMaster>
+                          <MasterPanelPage initialTab="cities" />
+                        </ProtectedRoute>
+                      }
+                    />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>

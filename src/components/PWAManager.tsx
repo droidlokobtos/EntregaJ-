@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
+  AlertTriangle,
   Download,
   RefreshCw,
   Share,
@@ -14,6 +15,7 @@ import {
   usePWAUpdate,
   useScopedPWAManifest,
 } from '../hooks/usePWA';
+import { APP_VERSION, formatAppBuildDate, ManualCheckOutcome } from '../lib/pwaUpdateManager';
 
 function getAppExperienceLabel(pathname: string): { title: string; subtitle: string } {
   if (pathname.startsWith('/painel') || pathname.startsWith('/cozinha')) {
@@ -74,6 +76,76 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         />
       )}
     </>
+  );
+}
+
+function getManualCheckFeedback(status: ManualCheckOutcome): string | null {
+  switch (status) {
+    case 'checking':
+      return 'Verificando atualização...';
+    case 'update-found':
+      return 'Nova versão disponível!';
+    case 'up-to-date':
+      return 'Você já está na versão mais recente.';
+    case 'disabled-dev':
+      return 'Atualizações automáticas desativadas no modo preview.';
+    case 'unsupported':
+      return 'Este navegador não utiliza Service Worker.';
+    case 'error':
+      return 'Não foi possível verificar agora. Tente novamente.';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Discreet app version & build date footer with a manual "Verificar atualização" trigger.
+ * Mounted in Help Center (/ajuda) and Account/Profile (/entrar).
+ */
+export function AppVersionFooter() {
+  const { manualCheckStatus, checkForUpdate } = usePWAUpdate();
+  const isChecking = manualCheckStatus === 'checking';
+  const feedback = getManualCheckFeedback(manualCheckStatus);
+  const buildDateLabel = formatAppBuildDate();
+
+  return (
+    <div
+      data-testid="app-version-footer"
+      className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-500 dark:text-stone-400"
+    >
+      <div className="space-y-0.5">
+        <p data-testid="app-version-text" className="font-mono text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+          EntregaJá v{APP_VERSION} · Build {buildDateLabel}
+        </p>
+        {feedback && (
+          <p
+            data-testid="pwa-check-status"
+            role="status"
+            aria-live="polite"
+            className={`text-[11px] font-medium ${
+              manualCheckStatus === 'update-found'
+                ? 'text-[#EA1D2C] font-semibold'
+                : manualCheckStatus === 'error'
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-stone-500 dark:text-stone-400'
+            }`}
+          >
+            {feedback}
+          </p>
+        )}
+      </div>
+
+      <button
+        type="button"
+        data-testid="pwa-check-update-btn"
+        disabled={isChecking}
+        onClick={() => void checkForUpdate({ force: true })}
+        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-60 transition-colors"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
+        {isChecking ? 'Verificando...' : 'Verificar atualização'}
+      </button>
+    </div>
   );
 }
 
@@ -149,7 +221,7 @@ function IOSInstallModal({ title, onClose }: { title: string; onClose: () => voi
 }
 
 /**
- * Orchestrates scoped manifests, offline indicator, service worker update toast,
+ * Orchestrates scoped manifests, offline indicator, singleton service worker update toast,
  * and non-intrusive install banner (only shown after 12s dwell and never if dismissed).
  */
 export function PWALifecycleOverlays() {
@@ -158,10 +230,17 @@ export function PWALifecycleOverlays() {
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, dismissed, install, dismissBanner } = usePWAInstall();
-  const { needRefresh, applyUpdate, dismissUpdate } = usePWAUpdate();
+  const {
+    needRefresh,
+    updating,
+    stalled,
+    hasOtherTabs,
+    applyUpdate,
+    forceReload,
+    dismissUpdate,
+  } = usePWAUpdate();
   const [dwellReady, setDwellReady] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDwellReady(true), 12000);
@@ -192,45 +271,76 @@ export function PWALifecycleOverlays() {
         </div>
       )}
 
-      {/* New Version Update Toast (never loses cart or local state) */}
+      {/* New Version Update Toast (singleton, never loses cart or local state) */}
       {needRefresh && (
         <div
           role="status"
           aria-live="polite"
+          data-testid="pwa-update-toast"
           className="no-print fixed top-16 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border border-stone-700 dark:border-stone-300 rounded-2xl p-4 shadow-2xl flex items-start justify-between gap-3"
         >
-          <div className="space-y-1 text-xs">
+          <div className="space-y-1.5 text-xs flex-1 min-w-0">
             <p className="font-display font-extrabold text-sm">Nova versão disponível</p>
-            <p className="opacity-85">
-              Atualize agora para aplicar melhorias sem perder seu carrinho.
-            </p>
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                disabled={updating}
-                onClick={async () => {
-                  setUpdating(true);
-                  await applyUpdate();
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#EA1D2C] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-60"
+
+            {stalled ? (
+              <div
+                data-testid="pwa-update-stalled-msg"
+                className="flex items-start gap-2 rounded-xl bg-amber-500/15 border border-amber-400/40 px-2.5 py-2 text-amber-200 dark:text-amber-900"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
-                {updating ? 'Atualizando...' : 'Atualizar agora'}
-              </button>
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400 dark:text-amber-700" />
+                <p className="leading-relaxed">
+                  {hasOtherTabs
+                    ? 'Feche as outras abas do EntregaJá para concluir a atualização.'
+                    : 'A atualização demorou mais que o esperado. Feche outras abas se houver ou recarregue abaixo sem perder seu carrinho.'}
+                </p>
+              </div>
+            ) : (
+              <p className="opacity-85">
+                Atualize agora para aplicar melhorias sem perder seu carrinho nem sua conta.
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1.5">
+              {stalled ? (
+                <button
+                  type="button"
+                  data-testid="pwa-force-reload-btn"
+                  onClick={() => void forceReload()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#EA1D2C] text-white text-xs font-bold hover:bg-red-700"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Recarregar mesmo assim
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="pwa-update-now-btn"
+                  disabled={updating}
+                  onClick={() => void applyUpdate()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#EA1D2C] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
+                  {updating ? 'Atualizando...' : 'Atualizar agora'}
+                </button>
+              )}
+
               <button
                 type="button"
+                data-testid="pwa-update-later-btn"
+                disabled={updating}
                 onClick={dismissUpdate}
-                className="px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold opacity-80 hover:opacity-100"
+                className="px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold opacity-80 hover:opacity-100 disabled:opacity-40"
               >
                 Depois
               </button>
             </div>
           </div>
+
           <button
             type="button"
             onClick={dismissUpdate}
             aria-label="Dispensar aviso de atualização"
-            className="p-1.5 rounded-lg opacity-70 hover:opacity-100"
+            className="p-1.5 rounded-lg opacity-70 hover:opacity-100 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

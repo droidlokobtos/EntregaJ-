@@ -65,6 +65,14 @@ export interface PermissionErrorDiagnostic {
   writePlan?: DiagnosticWritePlanEntry[];
   /** In-memory DEV-only replay snapshot for Master order diagnostics (never logged or copied). */
   devReplayContext?: OrderDiagnosticReplayContext;
+  /** Compact DEV-only per-document probe summary (zero PII) when tx_commit_order fails. */
+  autoProbeSummary?: {
+    stepId: string;
+    path: string;
+    operation: DiagnosticOperation;
+    status: 'PERMITIDO' | 'NEGADO' | 'IGNORADO';
+    errorCode: string;
+  }[];
   errorCode: string;
   errorMessage: string;
   timestamp: string;

@@ -30,17 +30,21 @@ import {
   Store as StoreIcon,
   XCircle,
 } from 'lucide-react';
+import { MasterCitiesPanel } from '../components/master/MasterCitiesPanel';
 import { MasterFinancialPanel } from '../components/master/MasterFinancialPanel';
 import { MasterMarketplacePanel } from '../components/master/MasterMarketplacePanel';
 import { MasterSettingsAndProdPanel } from '../components/master/MasterSettingsAndProdPanel';
 import { MasterSupportPanel } from '../components/master/MasterSupportPanel';
 import { MobileBottomNav } from '../components/mobile/MobileBottomNav';
 import { useAuth } from '../contexts/AuthContext';
+import { useCity } from '../contexts/CityContext';
 import { findCityById, formatCityLabel, isStoreMissingCity } from '../lib/cities';
+import { listPlatformCities } from '../lib/cityService';
 import {
   DEFAULT_PLATFORM_DISPATCH_CONFIG,
   getCourierRegistrationStatus,
 } from '../lib/dispatchService';
+import { getDevE2EData } from '../lib/e2eHarness';
 import { listAllOrdersForMasterFinance } from '../lib/financialService';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCentsBRL } from '../lib/money';
@@ -55,9 +59,11 @@ import {
 import { seedDemoPlatformData } from '../lib/seedData';
 import {
   AuditLog,
+  CityInterestLead,
   Courier,
   CourierRegistrationStatus,
   Order,
+  PlatformCity,
   PlatformDispatchConfig,
   PlatformGlobalConfig,
   Store,
@@ -65,6 +71,7 @@ import {
 
 type MasterTab =
   | 'overview'
+  | 'cities'
   | 'stores'
   | 'marketplace'
   | 'finance'
@@ -74,22 +81,31 @@ type MasterTab =
 export function MasterPanelPage({
   initialTab = 'overview',
 }: {
-  initialTab?: 'overview' | 'finance';
+  initialTab?: 'overview' | 'finance' | 'cities';
 }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { firebaseUser, profile, isMaster, refreshSessionData } = useAuth();
+  const { refreshPlatformCities } = useCity();
   const [selectedTab, setSelectedTab] = useState<MasterTab>(
-    pathname === '/master/financeiro' || initialTab === 'finance' ? 'finance' : 'overview'
+    pathname === '/master/financeiro' || initialTab === 'finance'
+      ? 'finance'
+      : pathname === '/master/cidades' || initialTab === 'cities'
+        ? 'cities'
+        : 'overview'
   );
 
   useEffect(() => {
     if (pathname === '/master/financeiro') {
       setSelectedTab('finance');
+    } else if (pathname === '/master/cidades') {
+      setSelectedTab('cities');
     }
   }, [pathname]);
 
   const [stores, setStores] = useState<Store[]>([]);
+  const [cities, setCities] = useState<PlatformCity[]>([]);
+  const [cityLeads, setCityLeads] = useState<CityInterestLead[]>([]);
   const [couriers, setCouriers] = useState<Courier[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -115,22 +131,46 @@ export function MasterPanelPage({
     if (!isMaster) return;
     setLoading(true);
     try {
-      const [storesSnap, couriersSnap, logsSnap, cfgSnap, gCfg, recentOrders] =
-        await Promise.all([
-          getDocs(query(collection(db, 'stores'), limit(80))),
-          getDocs(query(collection(db, 'couriers'), limit(100))),
-          getDocs(
-            query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))
-          ),
-          getDoc(doc(db, 'platformConfig', 'dispatch')).catch(() => null),
-          getPlatformGlobalConfig(),
-          listAllOrdersForMasterFinance(300).catch(() => [] as Order[]),
-        ]);
+      const devFixture = getDevE2EData();
+      if (devFixture?.cities || devFixture?.stores) {
+        if (devFixture.stores) setStores(devFixture.stores);
+        if (devFixture.cities) setCities(devFixture.cities);
+        if (devFixture.cityInterestLeads) setCityLeads(devFixture.cityInterestLeads);
+        if (devFixture.platformConfig) setGlobalCfg(devFixture.platformConfig);
+        setLoading(false);
+        return;
+      }
+
+      const [
+        storesSnap,
+        couriersSnap,
+        logsSnap,
+        cfgSnap,
+        gCfg,
+        recentOrders,
+        platformCitiesList,
+        leadsSnap,
+      ] = await Promise.all([
+        getDocs(query(collection(db, 'stores'), limit(80))),
+        getDocs(query(collection(db, 'couriers'), limit(100))),
+        getDocs(
+          query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))
+        ),
+        getDoc(doc(db, 'platformConfig', 'dispatch')).catch(() => null),
+        getPlatformGlobalConfig(),
+        listAllOrdersForMasterFinance(300).catch(() => [] as Order[]),
+        listPlatformCities(true),
+        getDocs(query(collection(db, 'cityInterestLeads'), limit(300))).catch(() => null),
+      ]);
       setStores(storesSnap.docs.map((d) => d.data() as Store));
       setCouriers(couriersSnap.docs.map((d) => d.data() as Courier));
       setLogs(logsSnap.docs.map((d) => d.data() as AuditLog));
       setOrders(recentOrders);
       setGlobalCfg(gCfg);
+      setCities(platformCitiesList);
+      setCityLeads(
+        leadsSnap ? leadsSnap.docs.map((d) => d.data() as CityInterestLead) : []
+      );
       if (cfgSnap && cfgSnap.exists()) {
         setDispatchCfg(cfgSnap.data() as PlatformDispatchConfig);
       }
@@ -344,7 +384,9 @@ export function MasterPanelPage({
           affiliationType: courier.affiliationType,
           ...(courier.storeId ? { storeId: courier.storeId } : {}),
           registrationStatus: nextStatus,
-          ...(approved ? {} : { status: 'OFFLINE' }),
+          status: approved ? courier.status || 'OFFLINE' : 'OFFLINE',
+          queueSince: Number(courier.queueSince || 0),
+          lastHeartbeatAt: Number(courier.lastHeartbeatAt || 0),
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -421,6 +463,7 @@ export function MasterPanelPage({
 
   const tabs: { id: MasterTab; label: string; icon: typeof Activity }[] = [
     { id: 'overview', label: 'Visão Geral', icon: Activity },
+    { id: 'cities', label: 'Cidades', icon: MapPin },
     { id: 'stores', label: 'Lojas & Entregadores', icon: StoreIcon },
     { id: 'marketplace', label: 'Marketplace', icon: Globe2 },
     { id: 'finance', label: 'Financeiro & Faturas', icon: BarChart3 },
@@ -432,7 +475,13 @@ export function MasterPanelPage({
     setSelectedTab(tab);
     if (tab === 'finance' && pathname !== '/master/financeiro') {
       navigate('/master/financeiro');
-    } else if (tab !== 'finance' && pathname === '/master/financeiro') {
+    } else if (tab === 'cities' && pathname !== '/master/cidades') {
+      navigate('/master/cidades');
+    } else if (
+      tab !== 'finance' &&
+      tab !== 'cities' &&
+      (pathname === '/master/financeiro' || pathname === '/master/cidades')
+    ) {
       navigate('/master');
     }
   };
@@ -558,6 +607,24 @@ export function MasterPanelPage({
             )}
           </select>
         </div>
+      )}
+
+      {selectedTab === 'cities' && (
+        <MasterCitiesPanel
+          cities={cities}
+          stores={stores}
+          orders={orders}
+          couriers={couriers}
+          leads={cityLeads}
+          globalConfig={globalCfg}
+          actorUid={actorUid}
+          actorName={actorName}
+          onChanged={async () => {
+            await loadMasterData();
+            await refreshPlatformCities();
+          }}
+          onGlobalConfigSaved={setGlobalCfg}
+        />
       )}
 
       {selectedTab === 'finance' && (
@@ -1190,6 +1257,12 @@ export function MasterPanelPage({
           },
         ]}
         moreItems={[
+          {
+            id: 'cities',
+            label: 'Cidades',
+            icon: MapPin,
+            onSelect: () => handleSwitchTab('cities'),
+          },
           {
             id: 'marketplace',
             label: 'Marketplace',

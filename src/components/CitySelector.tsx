@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import { Check, LocateFixed, MapPin, Plus, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Check, LocateFixed, MapPin, Plus, Search, X } from 'lucide-react';
 import {
   CityCatalogItem,
   findCityById,
   formatCityLabel,
+  normalizeCityText,
+  platformCityToCatalogItem,
   searchCities,
 } from '../lib/cities';
+import { isIbgeCatalogLoaded, loadIbgeCatalog } from '../lib/ibgeCatalog';
+import { PlatformCity } from '../types/domain';
 
 interface CitySelectorModalProps {
   open: boolean;
@@ -13,9 +17,11 @@ interface CitySelectorModalProps {
   selectedCity: CityCatalogItem;
   onSelectCity: (city: CityCatalogItem) => void;
   activeCityIds?: string[];
+  platformCities?: PlatformCity[];
   onUseGeolocation?: () => Promise<CityCatalogItem | null>;
   geoBusy?: boolean;
   geoError?: string;
+  onClearGeoError?: () => void;
 }
 
 export function CitySelectorModal({
@@ -24,24 +30,73 @@ export function CitySelectorModal({
   selectedCity,
   onSelectCity,
   activeCityIds,
+  platformCities,
   onUseGeolocation,
   geoBusy,
   geoError,
+  onClearGeoError,
 }: CitySelectorModalProps) {
   const [queryText, setQueryText] = useState('');
+  const [catalogLoaded, setCatalogLoaded] = useState<boolean>(() => isIbgeCatalogLoaded());
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void loadIbgeCatalog({ refreshFromApi: true }).then(() => {
+      if (active) setCatalogLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const platformCityMap = useMemo(() => {
+    const map = new Map<string, PlatformCity>();
+    (platformCities || []).forEach((c) => map.set(c.cityId, c));
+    return map;
+  }, [platformCities]);
 
   const activeCities = useMemo(() => {
+    if (platformCities && platformCities.length > 0) {
+      return platformCities
+        .filter((c) => c.status === 'ATIVA')
+        .map(platformCityToCatalogItem);
+    }
     if (!activeCityIds || activeCityIds.length === 0) return [];
     return activeCityIds
       .map((id) => findCityById(id))
       .filter((c): c is CityCatalogItem => Boolean(c));
-  }, [activeCityIds]);
+  }, [activeCityIds, platformCities, catalogLoaded]);
 
-  const results = useMemo(() => searchCities(queryText, 30), [queryText]);
+  const results = useMemo(() => {
+    // Depend on catalogLoaded so results refresh immediately when full 5,571-city bundle loads
+    void catalogLoaded;
+    const ibge = searchCities(queryText, 40, {
+      activeCityIds,
+      platformCities,
+    });
+    const seen = new Set(ibge.map((c) => c.cityId));
+    const q = normalizeCityText(queryText);
+    const extras: CityCatalogItem[] = [];
+    (platformCities || []).forEach((pc) => {
+      if (seen.has(pc.cityId)) return;
+      const hay = normalizeCityText(`${pc.name} ${pc.state} ${pc.cityId}`);
+      if (!q || hay.includes(q)) {
+        extras.push(platformCityToCatalogItem(pc));
+      }
+    });
+    return [...extras, ...ibge];
+  }, [queryText, activeCityIds, platformCities, catalogLoaded]);
 
   if (!open) return null;
 
+  const handleClose = () => {
+    onClearGeoError?.();
+    onClose();
+  };
+
   const handlePick = (city: CityCatalogItem) => {
+    onClearGeoError?.();
     onSelectCity(city);
     setQueryText('');
     onClose();
@@ -62,9 +117,15 @@ export function CitySelectorModal({
       role="dialog"
       aria-modal="true"
       aria-label="Escolher cidade"
+      data-testid="city-selector-modal"
     >
       <div className="bg-white dark:bg-stone-900 w-full md:max-w-lg rounded-t-3xl md:rounded-3xl border border-stone-200 dark:border-stone-800 shadow-2xl max-h-[88dvh] flex flex-col overflow-hidden pb-safe">
-        <div className="px-5 py-4 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3">
+        {/* Subtle bottom-sheet handle on mobile */}
+        <div className="md:hidden pt-2.5 pb-1 flex justify-center">
+          <span className="w-10 h-1 rounded-full bg-stone-300 dark:bg-stone-700" />
+        </div>
+
+        <div className="px-5 py-3.5 md:py-4 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#EA1D2C]/10 text-[#EA1D2C] flex items-center justify-center shrink-0">
               <MapPin className="w-4 h-4" />
@@ -74,13 +135,13 @@ export function CitySelectorModal({
                 Em qual cidade você está?
               </h2>
               <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                Mostramos apenas lojas que atendem a sua cidade.
+                Busque qualquer um dos 5.570 municípios do Brasil (IBGE).
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Fechar seletor de cidade"
             className="w-10 h-10 min-h-[44px] min-w-[44px] rounded-xl hover:bg-stone-100 dark:hover:bg-stone-800 flex items-center justify-center shrink-0"
           >
@@ -89,36 +150,51 @@ export function CitySelectorModal({
         </div>
 
         <div className="p-4 space-y-3 border-b border-stone-100 dark:border-stone-800">
-          <div className="relative">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              autoFocus
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              placeholder="Buscar cidade ou estado (ex.: Campinas, BH, SP)..."
-              data-testid="city-search-input"
-              className="w-full pl-10 pr-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#EA1D2C]/30"
-            />
-          </div>
-
           {onUseGeolocation && (
             <button
               type="button"
               disabled={geoBusy}
               onClick={() => void handleLocate()}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 text-xs font-bold flex items-center justify-center gap-2 text-stone-800 dark:text-stone-100 disabled:opacity-60"
+              data-testid="city-modal-geolocate-btn"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#EA1D2C]/8 hover:bg-[#EA1D2C]/14 border border-[#EA1D2C]/30 text-left flex items-center gap-3 transition-colors disabled:opacity-60"
             >
-              <LocateFixed className="w-4 h-4 text-[#EA1D2C]" />
-              {geoBusy ? 'Detectando sua localização...' : 'Usar minha localização'}
+              <div className="w-8 h-8 rounded-lg bg-[#EA1D2C] text-white flex items-center justify-center shrink-0">
+                <LocateFixed className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-bold text-stone-900 dark:text-white">
+                  {geoBusy ? 'Identificando seu município...' : 'Usar minha localização'}
+                </p>
+                <p className="text-[11px] text-stone-600 dark:text-stone-400 truncate">
+                  Identifica o município exato onde você está agora
+                </p>
+              </div>
             </button>
           )}
 
           {geoError && (
-            <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-xl px-3 py-2">
-              {geoError}
-            </p>
+            <div
+              data-testid="city-geo-error"
+              role="alert"
+              className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3.5 py-2.5 flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span className="leading-relaxed">{geoError}</span>
+            </div>
           )}
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              autoFocus
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder="Buscar município, UF ou código IBGE (ex.: Barretos SP, 3505500)..."
+              data-testid="city-search-input"
+              className="w-full pl-10 pr-4 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#EA1D2C]/30"
+            />
+          </div>
         </div>
 
         <div className="overflow-y-auto p-4 space-y-4 flex-1">
@@ -153,18 +229,29 @@ export function CitySelectorModal({
 
           <div className="space-y-1.5">
             <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
-              {queryText.trim() ? 'Resultados da busca' : 'Todas as cidades (IBGE)'}
+              {queryText.trim()
+                ? `Resultados (${results.length})`
+                : 'Todos os municípios do Brasil (IBGE)'}
             </p>
             {results.length === 0 ? (
               <p className="text-xs text-stone-500 py-6 text-center">
-                Nenhuma cidade encontrada para "{queryText}".
+                Nenhum município encontrado para "{queryText}". Tente buscar pelo nome e UF (ex.: Barretos SP) ou código IBGE de 7 dígitos.
               </p>
             ) : (
               <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-2xl overflow-hidden">
                 {results.map((c) => {
                   const isCurrent = c.cityId === selectedCity.cityId;
-                  const isReleased =
-                    !activeCityIds || activeCityIds.length === 0 || activeCityIds.includes(c.cityId);
+                  const platformDoc = platformCityMap.get(c.cityId);
+                  const isReleased = platformDoc
+                    ? platformDoc.status === 'ATIVA'
+                    : platformCityMap.size > 0
+                      ? false
+                      : !activeCityIds || activeCityIds.length === 0 || activeCityIds.includes(c.cityId);
+                  const statusLabel = isReleased
+                    ? 'Disponível agora'
+                    : platformDoc?.status === 'INATIVA'
+                      ? 'Indisponível no momento · Lista de espera'
+                      : 'Em breve · Lista de espera';
                   return (
                     <button
                       key={c.cityId}
@@ -179,8 +266,15 @@ export function CitySelectorModal({
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-bold truncate">{formatCityLabel(c)}</p>
-                        <p className="text-[11px] text-stone-500">
-                          {isReleased ? 'Disponível' : 'Em breve (lista de interesse)'}
+                        <p
+                          className={`text-[11px] flex items-center gap-2 ${
+                            isReleased
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : 'text-stone-500'
+                          }`}
+                        >
+                          <span>{statusLabel}</span>
+                          <span className="font-mono text-[10px] opacity-70">IBGE {c.cityId}</span>
                         </p>
                       </div>
                       {isCurrent && <Check className="w-4 h-4 shrink-0" />}
@@ -204,6 +298,9 @@ interface CityPickerFieldProps {
   onSelect?: (city: CityCatalogItem) => void;
   required?: boolean;
   placeholder?: string;
+  /** When supplied, strictly restricts selection to these Master-managed active cities (no free text). */
+  onlyActiveCities?: PlatformCity[];
+  disabled?: boolean;
 }
 
 export function CityPickerField({
@@ -213,18 +310,58 @@ export function CityPickerField({
   onChange,
   onSelect,
   required,
-  placeholder = 'Buscar cidade (ex.: São Paulo, Campinas)...',
+  placeholder = 'Buscar município (ex.: Barretos SP, 3505500)...',
+  onlyActiveCities,
+  disabled,
 }: CityPickerFieldProps) {
+  const [catalogLoaded, setCatalogLoaded] = useState<boolean>(() => isIbgeCatalogLoaded());
   const effectiveCityId = cityId ?? valueCityId;
+
+  useEffect(() => {
+    if (onlyActiveCities) return;
+    let active = true;
+    void loadIbgeCatalog().then(() => {
+      if (active) setCatalogLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [onlyActiveCities]);
+
   const handleChoose = (c: CityCatalogItem) => {
     onChange?.(c);
     onSelect?.(c);
   };
-  const current = findCityById(effectiveCityId);
+
+  const restrictedCatalog = useMemo<CityCatalogItem[] | null>(() => {
+    if (!onlyActiveCities) return null;
+    return onlyActiveCities
+      .filter((c) => c.status === 'ATIVA')
+      .map(platformCityToCatalogItem);
+  }, [onlyActiveCities]);
+
+  const current = useMemo(() => {
+    void catalogLoaded;
+    if (restrictedCatalog) {
+      return restrictedCatalog.find((c) => c.cityId === effectiveCityId) || findCityById(effectiveCityId);
+    }
+    return findCityById(effectiveCityId);
+  }, [restrictedCatalog, effectiveCityId, catalogLoaded]);
+
   const [searchText, setSearchText] = useState('');
   const [openList, setOpenList] = useState(false);
 
-  const matches = useMemo(() => searchCities(searchText, 12), [searchText]);
+  const matches = useMemo(() => {
+    void catalogLoaded;
+    if (restrictedCatalog) {
+      const q = normalizeCityText(searchText);
+      if (!q) return restrictedCatalog;
+      return restrictedCatalog.filter((c) =>
+        normalizeCityText(`${c.city} ${c.state} ${c.cityId}`).includes(q)
+      );
+    }
+    return searchCities(searchText, 15);
+  }, [restrictedCatalog, searchText, catalogLoaded]);
 
   return (
     <div className="space-y-1.5 relative">
@@ -237,8 +374,10 @@ export function CityPickerField({
         <MapPin className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
+          disabled={disabled}
           value={openList ? searchText : current ? formatCityLabel(current) : searchText}
           onFocus={() => {
+            if (disabled) return;
             setSearchText('');
             setOpenList(true);
           }}
@@ -249,14 +388,27 @@ export function CityPickerField({
             setSearchText(e.target.value);
             setOpenList(true);
           }}
-          placeholder={placeholder}
-          className="w-full pl-9 pr-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm"
+          placeholder={
+            restrictedCatalog
+              ? 'Selecione uma cidade ativa na plataforma...'
+              : placeholder
+          }
+          className="w-full pl-9 pr-3.5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm disabled:opacity-60"
         />
       </div>
-      {openList && (
+      {restrictedCatalog && restrictedCatalog.length === 0 && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+          Nenhuma cidade ativa cadastrada pelo Master no momento.
+        </p>
+      )}
+      {openList && !disabled && (
         <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800">
           {matches.length === 0 ? (
-            <p className="p-3 text-xs text-stone-500">Nenhuma cidade encontrada.</p>
+            <p className="p-3 text-xs text-stone-500">
+              {restrictedCatalog
+                ? 'Nenhuma cidade ativa corresponde à busca.'
+                : 'Nenhum município encontrado.'}
+            </p>
           ) : (
             matches.map((c) => (
               <button
@@ -285,15 +437,32 @@ interface ServedCitiesEditorProps {
   primaryCityId?: string;
   servedCityIds: string[];
   onChange: (nextIds: string[]) => void;
+  /** Restricts neighbor selection strictly to Master-managed active cities. */
+  onlyActiveCities?: PlatformCity[];
+  disabled?: boolean;
 }
 
 export function ServedCitiesEditor({
   primaryCityId,
   servedCityIds,
   onChange,
+  onlyActiveCities,
+  disabled,
 }: ServedCitiesEditorProps) {
   const [searchText, setSearchText] = useState('');
   const [openList, setOpenList] = useState(false);
+  const [catalogLoaded, setCatalogLoaded] = useState<boolean>(() => isIbgeCatalogLoaded());
+
+  useEffect(() => {
+    if (onlyActiveCities) return;
+    let active = true;
+    void loadIbgeCatalog().then(() => {
+      if (active) setCatalogLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [onlyActiveCities]);
 
   const normalizedIds = useMemo(() => {
     const set = new Set<string>(servedCityIds);
@@ -301,12 +470,26 @@ export function ServedCitiesEditor({
     return Array.from(set);
   }, [primaryCityId, servedCityIds]);
 
-  const matches = useMemo(
-    () => searchCities(searchText, 10).filter((c) => !normalizedIds.includes(c.cityId)),
-    [searchText, normalizedIds]
-  );
+  const activeCatalog = useMemo<CityCatalogItem[] | null>(() => {
+    if (!onlyActiveCities) return null;
+    return onlyActiveCities
+      .filter((c) => c.status === 'ATIVA')
+      .map(platformCityToCatalogItem);
+  }, [onlyActiveCities]);
+
+  const matches = useMemo(() => {
+    void catalogLoaded;
+    if (activeCatalog) {
+      const q = normalizeCityText(searchText);
+      return activeCatalog
+        .filter((c) => !normalizedIds.includes(c.cityId))
+        .filter((c) => !q || normalizeCityText(`${c.city} ${c.state} ${c.cityId}`).includes(q));
+    }
+    return searchCities(searchText, 12).filter((c) => !normalizedIds.includes(c.cityId));
+  }, [activeCatalog, searchText, normalizedIds, catalogLoaded]);
 
   const handleAdd = (city: CityCatalogItem) => {
+    if (disabled) return;
     const next = Array.from(new Set([...normalizedIds, city.cityId]));
     onChange(next);
     setSearchText('');
@@ -314,18 +497,19 @@ export function ServedCitiesEditor({
   };
 
   const handleRemove = (id: string) => {
-    if (id === primaryCityId) return;
+    if (disabled || id === primaryCityId) return;
     onChange(normalizedIds.filter((c) => c !== id));
   };
 
   return (
     <div className="space-y-2">
       <label className="block text-xs font-semibold">
-        Cidades atendidas (opcional: inclua cidades vizinhas)
+        Cidades atendidas (opcional: inclua cidades ativas vizinhas)
       </label>
       <div className="flex flex-wrap gap-2">
         {normalizedIds.map((id) => {
-          const item = findCityById(id);
+          const item =
+            activeCatalog?.find((c) => c.cityId === id) || findCityById(id);
           const isPrimary = id === primaryCityId;
           return (
             <span
@@ -339,7 +523,7 @@ export function ServedCitiesEditor({
               {item ? formatCityLabel(item) : id}
               {isPrimary ? (
                 <span className="text-[10px] uppercase font-bold opacity-80">(sede)</span>
-              ) : (
+              ) : !disabled ? (
                 <button
                   type="button"
                   onClick={() => handleRemove(id)}
@@ -348,45 +532,51 @@ export function ServedCitiesEditor({
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
-              )}
+              ) : null}
             </span>
           );
         })}
       </div>
 
-      <div className="relative">
-        <Plus className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          value={searchText}
-          onFocus={() => setOpenList(true)}
-          onBlur={() => window.setTimeout(() => setOpenList(false), 180)}
-          onChange={(e) => {
-            setSearchText(e.target.value);
-            setOpenList(true);
-          }}
-          placeholder="Adicionar cidade vizinha atendida (ex.: Guarulhos, Osasco)..."
-          className="w-full pl-9 pr-3.5 py-2 min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs"
-        />
-        {openList && matches.length > 0 && (
-          <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800">
-            {matches.map((c) => (
-              <button
-                key={c.cityId}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  handleAdd(c);
-                }}
-                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold hover:bg-stone-50 dark:hover:bg-stone-800 flex items-center justify-between"
-              >
-                <span>{formatCityLabel(c)}</span>
-                <span className="text-[10px] font-mono text-stone-400">+ Adicionar</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {!disabled && (
+        <div className="relative">
+          <Plus className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchText}
+            onFocus={() => setOpenList(true)}
+            onBlur={() => window.setTimeout(() => setOpenList(false), 180)}
+            onChange={(e) => {
+              setSearchText(e.target.value);
+              setOpenList(true);
+            }}
+            placeholder={
+              activeCatalog
+                ? 'Adicionar outra cidade ativa atendida...'
+                : 'Adicionar cidade vizinha atendida (ex.: Guarulhos, Osasco)...'
+            }
+            className="w-full pl-9 pr-3.5 py-2 min-h-[42px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs"
+          />
+          {openList && matches.length > 0 && (
+            <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800">
+              {matches.map((c) => (
+                <button
+                  key={c.cityId}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleAdd(c);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold hover:bg-stone-50 dark:hover:bg-stone-800 flex items-center justify-between"
+                >
+                  <span>{formatCityLabel(c)}</span>
+                  <span className="text-[10px] font-mono text-stone-400">+ Adicionar</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

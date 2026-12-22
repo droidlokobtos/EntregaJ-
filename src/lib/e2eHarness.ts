@@ -1,5 +1,7 @@
 import {
+  CityInterestLead,
   Courier,
+  PlatformCity,
   PlatformGlobalConfig,
   Store,
   StorePermissions,
@@ -22,6 +24,8 @@ export interface E2ESessionOverride {
 
 export interface E2EDataFixture {
   stores?: Store[];
+  cities?: PlatformCity[];
+  cityInterestLeads?: CityInterestLead[];
   platformConfig?: PlatformGlobalConfig;
 }
 

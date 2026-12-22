@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -43,9 +44,13 @@ import {
 } from '../lib/couponService';
 import {
   calculateDeliveryFee,
+  estimateFallbackRouteKm,
+  estimateRouteDistanceKm,
   getAvailableScheduleSlots,
   isStoreCurrentlyOpen,
+  resolveEffectiveStoreRadiusKm,
 } from '../lib/deliveryCalc';
+import { getDevE2EData } from '../lib/e2eHarness';
 import { db } from '../lib/firebase';
 import { centsToReais, formatCentsBRL, reaisToCents } from '../lib/money';
 import { createOrder, CreateOrderResult, generateIdempotencyKey } from '../lib/orderService';
@@ -162,6 +167,23 @@ export function CheckoutPage() {
       }
       setLoadingStore(true);
       try {
+        const devFixture = getDevE2EData();
+        if (devFixture?.stores) {
+          const matched = devFixture.stores.find((s) => s.id === cartStore.storeId);
+          if (matched && active) {
+            setLiveStore(matched);
+            if (!doesStoreServeCity(matched, selectedCity.cityId) && matched.deliveryConfig?.pickupEnabled !== false) {
+              setDeliveryType('pickup');
+            }
+            if (typeof matched.lat === 'number' && typeof matched.lng === 'number') {
+              setLat(matched.lat);
+              setLng(matched.lng);
+            }
+          }
+          if (active) setLoadingStore(false);
+          return;
+        }
+
         const [snap, prodSnap, activeCoupons] = await Promise.all([
           getDoc(doc(db, 'stores', cartStore.storeId)).catch((err) => {
             if (import.meta.env.DEV) {
@@ -259,8 +281,36 @@ export function CheckoutPage() {
       }
     }
     load();
+
+    // Real-time store coverage listener so open carts revalidate immediately if the store changes radiusKm or servedCityIds
+    let unsubStore: (() => void) | null = null;
+    if (cartStore?.storeId && !getDevE2EData()?.stores) {
+      unsubStore = onSnapshot(
+        doc(db, 'stores', cartStore.storeId),
+        (snap) => {
+          if (!active || !snap.exists()) return;
+          const updatedStore = snap.data() as Store;
+          setLiveStore((prev) => {
+            if (
+              prev &&
+              resolveEffectiveStoreRadiusKm(prev) !== resolveEffectiveStoreRadiusKm(updatedStore)
+            ) {
+              setSubmitError(
+                `A loja atualizou seu raio de entrega para até ${resolveEffectiveStoreRadiusKm(updatedStore)} km. Confira seu endereço antes de finalizar.`
+              );
+            }
+            return updatedStore;
+          });
+        },
+        () => {
+          // Ignore snapshot listener transient errors
+        }
+      );
+    }
+
     return () => {
       active = false;
+      unsubStore?.();
     };
   }, [cartStore?.storeId, firebaseUser, isPermanentAccount]);
 
@@ -293,11 +343,58 @@ export function CheckoutPage() {
     };
   }, [cep, street, number, complement, neighborhood, city, stateUf, addressCityId, reference, lat, lng]);
 
+  const [checkoutDirectionsKm, setCheckoutDirectionsKm] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (
+      !liveStore ||
+      deliveryType === 'pickup' ||
+      liveStore.distanceMode !== 'route' ||
+      typeof liveStore.lat !== 'number' ||
+      typeof liveStore.lng !== 'number' ||
+      typeof addressSnapshot.lat !== 'number' ||
+      typeof addressSnapshot.lng !== 'number'
+    ) {
+      setCheckoutDirectionsKm(null);
+      return;
+    }
+    let cancelled = false;
+    estimateRouteDistanceKm(
+      liveStore.lat,
+      liveStore.lng,
+      addressSnapshot.lat,
+      addressSnapshot.lng
+    )
+      .then((km) => {
+        if (!cancelled) setCheckoutDirectionsKm(km);
+      })
+      .catch(() => {
+        if (!cancelled) setCheckoutDirectionsKm(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveStore, deliveryType, addressSnapshot.lat, addressSnapshot.lng]);
+
   const deliveryCalc = useMemo(() => {
     if (!liveStore) return { allowed: true, fee: 0 };
     if (deliveryType === 'pickup') return { allowed: true, fee: 0 };
-    return calculateDeliveryFee(liveStore, addressSnapshot);
-  }, [liveStore, deliveryType, addressSnapshot]);
+    const routeDistanceKm =
+      liveStore.distanceMode === 'route' &&
+      typeof liveStore.lat === 'number' &&
+      typeof liveStore.lng === 'number' &&
+      typeof addressSnapshot.lat === 'number' &&
+      typeof addressSnapshot.lng === 'number'
+        ? checkoutDirectionsKm ??
+          estimateFallbackRouteKm(
+            liveStore.lat,
+            liveStore.lng,
+            addressSnapshot.lat,
+            addressSnapshot.lng
+          )
+        : undefined;
+    return calculateDeliveryFee(liveStore, addressSnapshot, { routeDistanceKm });
+  }, [liveStore, deliveryType, addressSnapshot, checkoutDirectionsKm]);
 
   const pricedLineItems: PricedLineItemInput[] = useMemo(
     () =>

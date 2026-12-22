@@ -22,9 +22,10 @@ import {
 } from 'lucide-react';
 import { CityPickerField } from '../components/CitySelector';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
+import { AppVersionFooter } from '../components/PWAManager';
 import { useAuth } from '../contexts/AuthContext';
 import { useCity } from '../contexts/CityContext';
-import { buildServedCityIds, DEFAULT_CITY } from '../lib/cities';
+import { buildServedCityIds } from '../lib/cities';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCentsBRL } from '../lib/money';
 import { isDemoToolsEnabled, seedDemoPlatformData } from '../lib/seedData';
@@ -72,7 +73,7 @@ export function AuthPage() {
     acceptLgpdConsent,
     refreshSessionData,
   } = useAuth();
-  const { selectedCity, setSelectorOpen } = useCity();
+  const { selectedCity, setSelectorOpen, activeCities } = useCity();
 
   const [tab, setTab] = useState<AuthTab>('google');
   const [authError, setAuthError] = useState('');
@@ -88,14 +89,22 @@ export function AuthPage() {
   const [guestPhone, setGuestPhone] = useState('');
 
   // New Store creation state (only available to authorized owners/masters in staff mode)
+  const initialActiveStoreCity =
+    activeCities.find((c) => c.cityId === selectedCity.cityId) || activeCities[0];
   const [showCreateStore, setShowCreateStore] = useState(false);
   const [storeName, setStoreName] = useState('');
   const [storeSlug, setStoreSlug] = useState('');
   const [storeCategory, setStoreCategory] = useState('Hambúrgueres');
   const [storeWhatsapp, setStoreWhatsapp] = useState('');
-  const [storeCityId, setStoreCityId] = useState(selectedCity.cityId || DEFAULT_CITY.cityId);
-  const [storeCityName, setStoreCityName] = useState(selectedCity.city || DEFAULT_CITY.city);
-  const [storeStateUf, setStoreStateUf] = useState(selectedCity.state || DEFAULT_CITY.state);
+  const [storeCityId, setStoreCityId] = useState(
+    initialActiveStoreCity?.cityId || ''
+  );
+  const [storeCityName, setStoreCityName] = useState(
+    initialActiveStoreCity?.name || ''
+  );
+  const [storeStateUf, setStoreStateUf] = useState(
+    initialActiveStoreCity?.state || ''
+  );
   const [createMessage, setCreateMessage] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [seedFeedback, setSeedFeedback] = useState('');
@@ -202,8 +211,9 @@ export function AuthPage() {
       setCreateMessage('Slug inválido. Use apenas letras minúsculas, números e hífens.');
       return;
     }
-    if (!storeCityId || !storeCityName || !storeStateUf) {
-      setCreateMessage('Selecione a cidade e o estado da loja (IBGE).');
+    const activeCityDoc = activeCities.find((c) => c.cityId === storeCityId);
+    if (!storeCityId || !storeCityName || !storeStateUf || !activeCityDoc) {
+      setCreateMessage('Selecione uma cidade ATIVA na plataforma para cadastrar sua loja.');
       return;
     }
     const cleanWhatsapp = storeWhatsapp.replace(/\D/g, '');
@@ -224,6 +234,7 @@ export function AuthPage() {
       const storeRef = doc(collection(db, 'stores'));
       const storeId = storeRef.id;
       const cleanName = sanitizeText(storeName, VALIDATION_LIMITS.STORE_NAME_MAX);
+      const initialRadiusKm = Math.min(5, Math.max(0.5, activeCityDoc.maxRadiusKm || 15));
 
       const nowMs = Date.now();
       const trialEndsAt = nowMs + DEFAULT_TRIAL_DAYS * DAY_MS;
@@ -235,10 +246,15 @@ export function AuthPage() {
         name: cleanName,
         description: 'Estabelecimento parceiro EntregaJá.',
         category: storeCategory,
-        city: storeCityName,
-        state: storeStateUf,
-        cityId: storeCityId,
-        servedCityIds: buildServedCityIds(storeCityId),
+        city: activeCityDoc.name,
+        state: activeCityDoc.state,
+        cityId: activeCityDoc.cityId,
+        servedCityIds: buildServedCityIds(activeCityDoc.cityId),
+        lat: activeCityDoc.lat,
+        lng: activeCityDoc.lng,
+        radiusKm: initialRadiusKm,
+        maxAllowedRadiusKm: activeCityDoc.maxRadiusKm || 15,
+        distanceMode: 'straight_line',
         status: 'active',
         isOpen: true,
         commissionRate: 0,
@@ -848,8 +864,9 @@ export function AuthPage() {
                     </div>
                     <div className="sm:col-span-2">
                       <CityPickerField
-                        label="Cidade sede da loja (IBGE)"
+                        label="Cidade sede da loja (apenas cidades ativas)"
                         valueCityId={storeCityId}
+                        onlyActiveCities={activeCities}
                         required
                         onSelect={(c) => {
                           setStoreCityId(c.cityId);
@@ -926,6 +943,8 @@ export function AuthPage() {
           <NotificationSettingsPanel scope="cliente" />
         </div>
       )}
+
+      <AppVersionFooter />
     </div>
   );
 }

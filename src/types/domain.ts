@@ -24,6 +24,7 @@ export type StorePermissionKey =
   | 'manageCoupons'
   | 'manageCouriers'
   | 'editStoreTheme'
+  | 'editDeliveryArea'
   | 'viewReports'
   | 'cancelOrders';
 
@@ -44,6 +45,7 @@ export const PERMISSION_LABELS: { key: StorePermissionKey; label: string; descri
   { key: 'manageCoupons', label: 'Gerenciar cupons', description: 'Criar e desativar cupons e promoções automáticas' },
   { key: 'manageCouriers', label: 'Gerenciar entregadores', description: 'Atribuir entregadores e alternar despacho' },
   { key: 'editStoreTheme', label: 'Editar visual da loja', description: 'Personalizar cores, logo, capa e layout' },
+  { key: 'editDeliveryArea', label: 'Editar área de entrega', description: 'Definir cidade sede, ponto no mapa, raio de cobertura e cidades vizinhas' },
   { key: 'viewReports', label: 'Ver relatórios', description: 'Consultar rankings, horários de pico e auditoria' },
   { key: 'cancelOrders', label: 'Cancelar / estornar pedido', description: 'Cancelar pedidos ativos e registrar estorno' },
 ];
@@ -64,6 +66,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, StorePermissions> = {
     manageCoupons: true,
     manageCouriers: true,
     editStoreTheme: true,
+    editDeliveryArea: true,
     viewReports: true,
     cancelOrders: true,
   },
@@ -82,6 +85,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, StorePermissions> = {
     manageCoupons: true,
     manageCouriers: true,
     editStoreTheme: false,
+    editDeliveryArea: true,
     viewReports: true,
     cancelOrders: true,
   },
@@ -100,6 +104,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, StorePermissions> = {
     manageCoupons: false,
     manageCouriers: true,
     editStoreTheme: false,
+    editDeliveryArea: false,
     viewReports: false,
     cancelOrders: false,
   },
@@ -118,6 +123,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, StorePermissions> = {
     manageCoupons: false,
     manageCouriers: false,
     editStoreTheme: false,
+    editDeliveryArea: false,
     viewReports: false,
     cancelOrders: false,
   },
@@ -270,6 +276,28 @@ export interface KitchenConfig {
 }
 
 export type DeliveryMode = 'neighborhood' | 'radius' | 'distance_tiers';
+export type DistanceCalculationMode = 'straight_line' | 'route';
+export type PlatformCityStatus = 'ATIVA' | 'EM_BREVE' | 'INATIVA';
+
+export interface PlatformCity {
+  /** Official 7-digit IBGE municipality code (same as document ID in `cities/{cityId}`) */
+  id: string;
+  cityId: string;
+  name: string;
+  state: string;
+  status: PlatformCityStatus;
+  lat: number;
+  lng: number;
+  /** Maximum delivery radius (km) allowed for stores operating in this city */
+  maxRadiusKm: number;
+  timezone: string;
+  launchDate?: string; // YYYY-MM-DD
+  comingSoonMessage?: string;
+  comingSoonImageUrl?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  updatedByUid?: string;
+}
 
 export interface NeighborhoodRule {
   id: string;
@@ -353,6 +381,14 @@ export interface Store {
   address?: string;
   lat?: number;
   lng?: number;
+  /** Explicit store delivery radius in km (synced with deliveryConfig.maxRadiusKm) */
+  radiusKm?: number;
+  /** Distance calculation mode: straight-line Haversine (default) or route when available */
+  distanceMode?: DistanceCalculationMode;
+  /** Cached ceiling enforced by Master city/global config (0.5..50 km) */
+  maxAllowedRadiusKm?: number;
+  /** Timestamp (ms) when legacy store was migrated to explicit radiusKm */
+  radiusMigratedAt?: number;
   deliveryConfig?: DeliveryConfig;
   kitchenConfig?: KitchenConfig;
   paymentConfig?: StorePaymentConfig;
@@ -1187,6 +1223,12 @@ export interface PlatformGlobalConfig {
   servedCities: string[];
   /** Official 7-digit IBGE codes for cities officially active/released in the marketplace. */
   activeCityIds?: string[];
+  /** Default maximum radius (km) suggested/applied to new cities (default: 15 km). */
+  defaultStoreRadiusKm?: number;
+  /** Hard global ceiling for any store delivery radius (default: 30 km, max 50 km). */
+  absoluteMaxRadiusKm?: number;
+  /** Whether a store's radius may extend into adjacent active cities beyond its base city limits. */
+  allowRadiusBeyondCityLimits?: boolean;
   updatedAt?: unknown;
 }
 
@@ -1199,7 +1241,10 @@ export interface CityInterestLead {
   contact: string;
   lgpdConsent: boolean;
   uid?: string;
+  optedOut?: boolean;
+  notifiedAt?: number;
   createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export type SupportTicketType =

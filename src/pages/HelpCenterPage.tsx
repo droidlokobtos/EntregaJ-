@@ -8,7 +8,7 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { PWAInstallButton } from '../components/PWAManager';
+import { AppVersionFooter, PWAInstallButton } from '../components/PWAManager';
 import { getPlatformGlobalConfig } from '../lib/platformMasterService';
 import { PlatformGlobalConfig } from '../types/domain';
 
@@ -283,6 +283,8 @@ export function HelpCenterPage() {
           Abrir Privacidade e LGPD →
         </Link>
       </footer>
+
+      <AppVersionFooter />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   APIProvider,
@@ -26,6 +26,7 @@ export interface PickedPlaceData {
 interface AddressMapPickerProps {
   lat?: number;
   lng?: number;
+  radiusKm?: number;
   onChangePosition: (data: PickedPlaceData) => void;
   heightClass?: string;
   searchPlaceholder?: string;
@@ -45,12 +46,14 @@ function extractAddressPart(
 function MapPickerInner({
   lat,
   lng,
+  radiusKm,
   onChangePosition,
   heightClass = 'h-64',
   searchPlaceholder = 'Buscar rua, avenida ou ponto de referência...',
 }: AddressMapPickerProps) {
   const placesLib = useMapsLibrary('places');
   const map = useMap();
+  const circleRef = useRef<google.maps.Circle | null>(null);
   const [searchText, setSearchText] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [expandedMobile, setExpandedMobile] = useState(false);
@@ -65,6 +68,51 @@ function MapPickerInner({
       map.panTo({ lat, lng });
     }
   }, [map, lat, lng]);
+
+  // Live Google Maps Circle overlay whenever radiusKm is provided
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps?.Circle) return;
+    if (!(typeof radiusKm === 'number' && radiusKm > 0)) {
+      if (circleRef.current) {
+        circleRef.current.setMap(null);
+        circleRef.current = null;
+      }
+      return;
+    }
+
+    const radiusMeters = Math.round(radiusKm * 1000);
+    if (!circleRef.current) {
+      circleRef.current = new google.maps.Circle({
+        map,
+        center: markerPos,
+        radius: radiusMeters,
+        strokeColor: '#EA1D2C',
+        strokeOpacity: 0.9,
+        strokeWeight: 2,
+        fillColor: '#EA1D2C',
+        fillOpacity: 0.14,
+        clickable: false,
+      });
+    } else {
+      circleRef.current.setMap(map);
+      circleRef.current.setCenter(markerPos);
+      circleRef.current.setRadius(radiusMeters);
+    }
+
+    const bounds = circleRef.current.getBounds();
+    if (bounds) {
+      map.fitBounds(bounds, 28);
+    }
+  }, [map, markerPos.lat, markerPos.lng, radiusKm]);
+
+  useEffect(() => {
+    return () => {
+      if (circleRef.current) {
+        circleRef.current.setMap(null);
+        circleRef.current = null;
+      }
+    };
+  }, []);
 
   const { suggestions, isLoading, error, retry, resetSession } =
     useAutocompleteSuggestions(searchText, {
@@ -282,7 +330,11 @@ function MapPickerInner({
 
       <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
         Toque no mapa ou arraste o pino vermelho para ajustar ({markerPos.lat.toFixed(5)},{' '}
-        {markerPos.lng.toFixed(5)}).
+        {markerPos.lng.toFixed(5)})
+        {typeof radiusKm === 'number' && radiusKm > 0
+          ? ` · Raio desenhado: ${radiusKm} km`
+          : ''}
+        .
       </p>
     </div>
   );
@@ -308,6 +360,16 @@ export function AddressMapPicker(props: AddressMapPickerProps) {
             ? 'Limite temporário do mapa atingido. Você pode ajustar as coordenadas manualmente ou seguir com o CEP.'
             : 'Chave do Google Maps não configurada neste ambiente.'}
         </p>
+        {typeof props.radiusKm === 'number' && props.radiusKm > 0 && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs">
+            <span className="font-bold text-[#EA1D2C]">
+              Círculo de cobertura configurado: {props.radiusKm} km
+            </span>
+            <span className="font-mono text-[11px] text-stone-600 dark:text-stone-300">
+              Centro ({lat.toFixed(4)}, {lng.toFixed(4)})
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-semibold mb-1">Latitude</label>
